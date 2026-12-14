@@ -1,0 +1,706 @@
+import { apiFetch, esc } from "/static/shared/api.js";
+
+const LEAD_STATUSES = [
+  "new",
+  "contacted",
+  "interested",
+  "qualified",
+  "booked",
+  "not_interested",
+  "callback_requested",
+  "wrong_number",
+  "do_not_call",
+  "converted",
+  "failed",
+  "won",
+  "lost",
+];
+
+let leadsViewMode = "list";
+let leadsSearchTerm = "";
+
+export async function renderLeadsWorkspace(contentEl, rerender) {
+  const { leads = [] } = await apiFetch("/api/v2/leads");
+  const searchable = (l) => `${l.name || ""} ${l.phone || ""} ${l.email || ""} ${l.source || ""} ${l.stage || ""}`.toLowerCase();
+  const visible = leads.filter((l) => !leadsSearchTerm || searchable(l).includes(leadsSearchTerm));
+
+  contentEl.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">
+      <form id="add-lead-form" class="card">
+        <div class="card-head-brand" style="margin-bottom:10px"><span class="section-label">CRM</span><h3>Add Lead</h3></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <label class="field"><span>Name</span><input class="input" name="name" placeholder="Prospect name" required /></label>
+          <label class="field"><span>Phone (E.164)</span><input class="input" name="phone" placeholder="+919876543210" required /></label>
+          <label class="field"><span>Email</span><input class="input" name="email" type="email" placeholder="name@company.com" /></label>
+          <label class="field"><span>Consent</span>
+            <select class="input" name="consent_status">
+              <option value="granted">Granted</option>
+              <option value="pending">Pending</option>
+              <option value="revoked">Revoked (DNC)</option>
+            </select>
+          </label>
+        </div>
+        <button class="btn btn-primary btn-voicely btn-voicely--soft" style="margin-top:10px" type="submit">+ Add Lead</button>
+      </form>
+
+      <form id="csv-import-form" class="card">
+        <div class="card-head-brand" style="margin-bottom:10px"><span class="section-label">Bulk Import</span><h3>CSV Upload &amp; Column Mapping</h3></div>
+        <label class="field"><span>Upload .csv or paste CSV rows</span><input class="input input-sm" type="file" id="csv-file-input" accept=".csv,text/csv" /></label>
+        <textarea class="input" name="csv_text" id="csv-text-area" rows="3" placeholder="full_name,mobile,email&#10;Rohan,+919811122233,rohan@example.com"></textarea>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px">
+          <label class="field"><span>Name Col</span><input class="input input-sm" name="col_name" value="name" /></label>
+          <label class="field"><span>Phone Col</span><input class="input input-sm" name="col_phone" value="phone" /></label>
+          <label class="field"><span>Email Col</span><input class="input input-sm" name="col_email" value="email" /></label>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px">
+          <span id="csv-import-status" class="muted" style="font-size:12px"></span>
+          <button class="btn btn-secondary btn-sm" type="submit">Import CSV</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+        <h3 style="margin:0" id="leads-count">Leads &amp; Pipeline (${visible.length}${visible.length !== leads.length ? ` of ${leads.length}` : ""})</h3>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input class="input input-sm" id="leads-search" type="search" value="${esc(leadsSearchTerm)}" placeholder="Search leads…" aria-label="Search leads" />
+          <button type="button" class="btn btn-sm ${leadsViewMode === "list" ? "btn-primary btn-voicely btn-voicely--soft" : "btn-secondary"}" id="leads-view-list">List</button>
+          <button type="button" class="btn btn-sm ${leadsViewMode === "pipeline" ? "btn-primary btn-voicely btn-voicely--soft" : "btn-secondary"}" id="leads-view-pipe">Pipeline</button>
+          <a class="btn btn-secondary btn-sm" href="/api/v2/leads/export.csv" target="_blank" rel="noopener">Export CSV</a>
+        </div>
+      </div>
+      ${leadsViewMode === "pipeline" ? `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px">
+          ${["new", "contacted", "interested", "qualified", "booked", "converted", "do_not_call"].map((st) => {
+            const col = visible.filter((l) => l.stage === st);
+            return `<div style="background:var(--bg-subtle,rgba(0,0,0,0.03));border-radius:12px;padding:10px">
+              <div class="section-label" style="margin-bottom:8px">${esc(st)} (${col.length})</div>
+              ${col.map((l) => `<div class="card" style="padding:10px;margin-bottom:6px;cursor:pointer" data-view-lead="${esc(l.id)}"><strong style="font-size:13px">${esc(l.name)}</strong><div class="muted" style="font-size:12px">${esc(l.phone)}</div></div>`).join("") || `<div class="muted" style="font-size:12px">Empty</div>`}
+            </div>`;
+          }).join("")}
+        </div>
+      ` : `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Name</th><th>Phone</th><th>Stage</th><th>Consent / DNC</th><th>Source</th></tr></thead>
+          <tbody>
+            ${visible.map((l) => `
+              <tr data-view-lead="${esc(l.id)}">
+                <td><strong>${esc(l.name)}</strong><div class="muted" style="font-size:12px">${esc(l.email || "")}</div></td>
+                <td>${esc(l.phone)}</td>
+                <td>
+                  <select class="input input-sm" data-lead-stage="${esc(l.id)}">
+                    ${LEAD_STATUSES.map((st) => `<option value="${st}" ${l.stage === st ? "selected" : ""}>${st}</option>`).join("")}
+                  </select>
+                </td>
+                <td><span class="tag ${l.dnc || l.stage === "do_not_call" ? "tag-warn" : "tag-ok"}">${l.dnc || l.stage === "do_not_call" ? "DNC Blocked" : esc(l.consent_status || l.metadata?.consent_status || "granted")}</span></td>
+                <td><span class="tag tag-info">${esc(l.source)}</span></td>
+              </tr>`).join("") || `<tr><td colspan="5" class="muted">No leads found. Add or import CSV leads above.</td></tr>`}
+          </tbody>
+        </table>
+      </div>`}
+    </div>
+    <div id="lead-details" class="card"><p class="muted">Select a lead row to inspect timeline &amp; follow-up notes.</p></div>`;
+
+  document.getElementById("csv-file-input")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const area = document.getElementById("csv-text-area");
+    if (area) area.value = text;
+  });
+
+  document.getElementById("csv-import-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const box = document.getElementById("csv-import-status");
+    if (box) box.textContent = "Importing & normalizing phones…";
+    try {
+      const res = await apiFetch("/api/v2/leads/import-csv", {
+        method: "POST",
+        body: JSON.stringify({
+          csv_text: fd.get("csv_text") || "",
+          column_map: {
+            name: fd.get("col_name") || "name",
+            phone: fd.get("col_phone") || "phone",
+            email: fd.get("col_email") || "email",
+          },
+        }),
+      });
+      if (box) box.textContent = `Imported ${res.imported_count}, skipped ${res.duplicate_count} dupes, ${res.error_count} errors.`;
+      await rerender();
+    } catch (err) {
+      if (box) box.textContent = err.message;
+    }
+  });
+
+  document.getElementById("leads-search")?.addEventListener("input", (ev) => {
+    leadsSearchTerm = String(ev.target.value || "").toLowerCase().trim();
+    rerender();
+  });
+  document.getElementById("leads-view-list")?.addEventListener("click", () => { leadsViewMode = "list"; rerender(); });
+  document.getElementById("leads-view-pipe")?.addEventListener("click", () => { leadsViewMode = "pipeline"; rerender(); });
+  document.getElementById("add-lead-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await apiFetch("/api/v2/leads", {
+      method: "POST",
+      body: JSON.stringify({
+        name: fd.get("name"),
+        phone: fd.get("phone"),
+        email: fd.get("email") || "",
+        consent_status: fd.get("consent_status") || "granted",
+        dnc: fd.get("consent_status") === "revoked",
+      }),
+    });
+    await rerender();
+  });
+
+  contentEl.querySelectorAll("[data-lead-stage]").forEach((sel) => {
+    sel.addEventListener("change", async () => {
+      await apiFetch(`/api/v2/leads/${sel.dataset.leadStage}/stage`, {
+        method: "PATCH",
+        body: JSON.stringify({ stage: sel.value }),
+      });
+      await rerender();
+    });
+  });
+
+  contentEl.querySelectorAll("[data-view-lead]").forEach((row) => {
+    row.addEventListener("click", async (ev) => {
+      if (ev.target.closest("select")) return;
+      const lead = leads.find((item) => item.id === row.dataset.viewLead);
+      if (!lead) return;
+      const details = document.getElementById("lead-details");
+      if (!details) return;
+      const { activities = [] } = await apiFetch(`/api/v2/crm/activities?lead_id=${encodeURIComponent(lead.id)}`);
+      details.innerHTML = `
+        <div class="card-header-row" style="margin-bottom:10px">
+          <div><h3 style="margin:0">${esc(lead.name)}</h3><p class="muted" style="margin:2px 0 0">${esc(lead.phone)} ${lead.email ? `· ${esc(lead.email)}` : ""}</p></div>
+          <span class="tag tag-info">${esc(lead.stage)}</span>
+        </div>
+        <form id="lead-note-form" style="display:flex;gap:8px;margin-bottom:12px">
+          <input class="input" name="summary" placeholder="Add call follow-up note…" required />
+          <button class="btn btn-primary btn-sm" type="submit">Add Note</button>
+        </form>
+        ${activities.map((a) => `<div class="card" style="padding:10px;margin-bottom:6px"><strong>${esc(a.activity_type || "note")}</strong> <span class="muted" style="font-size:12px">${esc(a.created_at || "")}</span><p style="margin:4px 0 0">${esc(a.summary)}</p></div>`).join("") || `<p class="muted">No logged activities yet.</p>`}`;
+      document.getElementById("lead-note-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const summary = new FormData(e.target).get("summary");
+        await apiFetch("/api/v2/crm/activities", { method: "POST", body: JSON.stringify({ lead_id: lead.id, activity_type: "note", summary }) });
+        row.click();
+      });
+    });
+  });
+}
+
+export async function renderConversationsWorkspace(contentEl) {
+  const { calls = [] } = await apiFetch("/api/v2/calls");
+  contentEl.innerHTML = `
+    <div class="card">
+      <div class="card-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <h3 style="margin:0">Conversations (${calls.length})</h3>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input class="input input-sm" id="calls-filter-phone" type="search" placeholder="Filter phone or summary…" />
+          <a class="btn btn-secondary btn-sm" href="/api/v2/calls/export.csv" target="_blank" rel="noopener">Export CSV</a>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Caller</th><th>Direction</th><th>Status</th><th>Duration</th><th>Summary</th><th>Transcript</th></tr></thead>
+          <tbody>
+            ${calls.map((c, idx) => `
+              <tr data-call-row data-q="${esc((c.caller_phone || c.phone_number || "") + " " + (c.summary || c.call_summary || ""))}">
+                <td><strong>${esc(c.caller_phone || c.phone_number || c.phone || "—")}</strong></td>
+                <td class="muted">${esc(c.call_direction || c.provider || "inbound")}</td>
+                <td><span class="tag tag-info">${esc(c.call_status || c.status || "completed")}</span></td>
+                <td>${esc(c.duration_seconds || 0)}s</td>
+                <td class="muted">${esc(c.summary || c.call_summary || "—")}</td>
+                <td><button type="button" class="btn btn-secondary btn-sm" data-call-idx="${idx}">Inspect</button></td>
+              </tr>`).join("") || `<tr><td colspan="6" class="muted">No calls recorded for this organization yet.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div id="call-drawer" class="card" hidden>
+      <div class="card-header-row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h3 style="margin:0">Conversation Detail</h3>
+        <button type="button" class="btn btn-secondary btn-sm" id="call-drawer-close">Close</button>
+      </div>
+      <div id="call-drawer-body"></div>
+    </div>`;
+
+  document.getElementById("calls-filter-phone")?.addEventListener("input", (e) => {
+    const q = String(e.target.value || "").toLowerCase().trim();
+    contentEl.querySelectorAll("[data-call-row]").forEach((tr) => {
+      tr.hidden = Boolean(q && !tr.dataset.q.toLowerCase().includes(q));
+    });
+  });
+
+  const drawer = document.getElementById("call-drawer");
+  const drawerBody = document.getElementById("call-drawer-body");
+  document.getElementById("call-drawer-close")?.addEventListener("click", () => { if (drawer) drawer.hidden = true; });
+  contentEl.querySelectorAll("[data-call-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const c = calls[Number(btn.dataset.callIdx)];
+      if (!c || !drawer || !drawerBody) return;
+      drawer.hidden = false;
+      drawerBody.innerHTML = `
+        <p class="muted"><strong>Call ID:</strong> <code>${esc(c.id || "—")}</code> · <strong>Provider:</strong> ${esc(c.provider || "livekit")}</p>
+        ${c.recording_url ? `<audio controls style="width:100%;margin:10px 0" src="${esc(c.recording_url)}"></audio>` : `<p class="muted">No signed recording attached.</p>`}
+        <p><strong>AI Summary:</strong> ${esc(c.summary || c.call_summary || "—")}</p>
+        <pre style="white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto;background:var(--bg-subtle,rgba(0,0,0,.03));padding:10px;border-radius:8px">${esc(typeof c.transcript === "string" ? c.transcript : JSON.stringify(c.transcript || "No transcript available", null, 2))}</pre>`;
+    });
+  });
+}
+
+export async function renderCampaignsWorkspace(contentEl, rerender) {
+  const [{ campaigns = [] }, { agents = [] }, { numbers = [] }] = await Promise.all([
+    apiFetch("/api/v2/campaigns"),
+    apiFetch("/api/v2/agents"),
+    apiFetch("/api/v2/telephony/numbers"),
+  ]);
+  contentEl.innerHTML = `
+    <form id="create-camp-form" class="card">
+      <div class="card-head-brand" style="margin-bottom:10px"><span class="section-label">Safety-Gated Outreach</span><h3>Create Outbound Campaign</h3></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end">
+        <label class="field"><span>Campaign Name</span><input class="input" name="name" placeholder="Weekend Site Visit Follow-up" required /></label>
+        <label class="field"><span>AI Employee</span>
+          <select class="input" name="agent_id">
+            ${agents.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("") || `<option value="default">Default Active Agent</option>`}
+          </select>
+        </label>
+        <label class="field"><span>Caller Number</span>
+          <select class="input" name="phone_number_id">
+            ${numbers.map((n) => `<option value="${esc(n.id)}">${esc(n.e164_number)} (${esc(n.provider)})</option>`).join("") || `<option value="">Assign number first</option>`}
+          </select>
+        </label>
+        <label class="field"><span>Concurrency (Default 1)</span><input class="input" type="number" name="concurrency" min="1" max="20" value="1" /></label>
+        <label class="field"><span>Calling Start</span><input class="input" type="time" name="calling_hours_start" value="09:00" /></label>
+        <label class="field"><span>Calling End</span><input class="input" type="time" name="calling_hours_end" value="20:00" /></label>
+        <label class="field"><span>Retry Attempts</span><input class="input" type="number" name="retry_attempts" min="0" max="5" value="2" /></label>
+        <label class="field"><span>Voicemail Rule</span>
+          <select class="input" name="voicemail_behavior"><option value="hangup">Hang up cleanly</option><option value="leave_message">Leave brief greeting</option></select>
+        </label>
+      </div>
+      <label class="field" style="margin-top:10px"><span>Target Phone Numbers (comma-separated E.164 — DNC numbers auto-excluded)</span>
+        <input class="input" name="phones" placeholder="+919876543210, +919811122233" required />
+      </label>
+      <button class="btn btn-primary btn-voicely" style="margin-top:10px" type="submit">+ Create Draft Campaign</button>
+    </form>
+
+    <div class="card">
+      <div class="card-header-row" style="margin-bottom:12px"><h3>Campaigns (${campaigns.length})</h3></div>
+      <div id="campaign-action-msg" class="muted" style="margin-bottom:8px"></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Name</th><th>Status</th><th>Eligible</th><th>Est. Spend</th><th>Window &amp; Retries</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${campaigns.map((c) => `
+              <tr>
+                <td><strong>${esc(c.name)}</strong><div class="muted" style="font-size:12px">Concurrency: ${esc(c.concurrency || 1)}</div></td>
+                <td><span class="tag ${c.status === "running" ? "tag-ok" : "tag-muted"}">${esc(c.status)}</span></td>
+                <td>${esc(c.eligible_count ?? (c.contacts || []).filter((x) => x.status === "pending").length)} / ${esc((c.contacts || []).length)}</td>
+                <td>₹${esc(c.estimated_total_spend || "0.00")}</td>
+                <td class="muted">${esc(c.calling_hours_start || "09:00")}–${esc(c.calling_hours_end || "20:00")} · ${esc(c.retry_attempts ?? 2)} retries</td>
+                <td style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button type="button" class="btn btn-secondary btn-sm" data-camp-validate="${esc(c.id)}">Validate</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-camp-id="${esc(c.id)}" data-next="${c.status === "running" ? "paused" : "running"}">${c.status === "running" ? "Pause" : "Launch"}</button>
+                  <button type="button" class="btn btn-secondary btn-sm" style="color:#b91c1c" data-camp-stop="${esc(c.id)}">Emergency Stop</button>
+                </td>
+              </tr>`).join("") || `<tr><td colspan="6" class="muted">No campaigns created yet.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+
+  document.getElementById("create-camp-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const contacts = String(fd.get("phones") || "").split(",").map((p) => p.trim()).filter(Boolean).map((phone) => ({ phone }));
+    await apiFetch("/api/v2/campaigns", {
+      method: "POST",
+      body: JSON.stringify({
+        name: fd.get("name"),
+        agent_id: fd.get("agent_id"),
+        phone_number_id: fd.get("phone_number_id") || "",
+        concurrency: Number(fd.get("concurrency") || 1),
+        calling_hours_start: fd.get("calling_hours_start") || "09:00",
+        calling_hours_end: fd.get("calling_hours_end") || "20:00",
+        retry_attempts: Number(fd.get("retry_attempts") || 2),
+        voicemail_behavior: fd.get("voicemail_behavior") || "hangup",
+        contacts,
+      }),
+    });
+    await rerender();
+  });
+
+  const msgBox = document.getElementById("campaign-action-msg");
+  contentEl.querySelectorAll("[data-camp-validate]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await apiFetch(`/api/v2/campaigns/${btn.dataset.campValidate}/validate`, { method: "POST" });
+      if (msgBox) msgBox.textContent = res.valid ? "Campaign passed pre-launch validation!" : `Blocked: ${(res.reasons || []).join("; ")}`;
+    });
+  });
+  contentEl.querySelectorAll("[data-camp-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await apiFetch(`/api/v2/campaigns/${btn.dataset.campId}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: btn.dataset.next, validate_first: btn.dataset.next === "running" }),
+        });
+        await rerender();
+      } catch (err) {
+        if (msgBox) msgBox.textContent = err.message;
+      }
+    });
+  });
+  contentEl.querySelectorAll("[data-camp-stop]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await apiFetch(`/api/v2/campaigns/${btn.dataset.campStop}/emergency-stop`, { method: "POST" });
+      await rerender();
+    });
+  });
+}
+
+export async function renderKnowledgeWorkspace(contentEl, rerender) {
+  const { documents = [] } = await apiFetch("/api/v2/knowledge");
+  contentEl.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px">
+      <form id="kb-upload-form" class="card">
+        <div class="card-head-brand" style="margin-bottom:10px"><span class="section-label">Private Storage</span><h3>Upload Document (TXT / CSV / PDF / DOCX)</h3></div>
+        <label class="field"><span>Document Title</span><input class="input" name="title" placeholder="Pricing Brochure 2026" required /></label>
+        <label class="field"><span>Type</span><select class="input" name="source_type"><option value="txt">TXT</option><option value="csv">CSV</option><option value="pdf">PDF</option><option value="docx">DOCX</option></select></label>
+        <label class="field"><span>Choose File (max 10MB)</span><input class="input input-sm" type="file" id="kb-file-input" accept=".txt,.csv,.pdf,.docx" /></label>
+        <label class="field"><span>Or Paste Knowledge Text</span><textarea class="input" name="content" id="kb-text-area" rows="3" placeholder="Verified pricing, locations, working hours…"></textarea></label>
+        <button class="btn btn-primary btn-voicely" type="submit">Upload &amp; Index</button>
+      </form>
+
+      <form id="kb-url-form" class="card">
+        <div class="card-head-brand" style="margin-bottom:10px"><span class="section-label">SSRF-Protected</span><h3>Ingest Website URL</h3></div>
+        <label class="field"><span>Public URL (https://)</span><input class="input" name="url" type="url" placeholder="https://example.com/faq" required /></label>
+        <label class="field"><span>Title</span><input class="input" name="title" placeholder="Company FAQ" /></label>
+        <button class="btn btn-secondary" type="submit">Fetch &amp; Index URL</button>
+        <hr style="margin:14px 0;border:none;border-top:1px solid var(--border,#e5e7eb)" />
+        <form id="kb-search-inline"></form>
+        <div style="display:flex;gap:8px;align-items:end">
+          <label class="field" style="flex:1;margin:0"><span>Test Knowledge Grounding</span><input class="input" id="kb-query-input" placeholder="Ask e.g. site visit hours?" /></label>
+          <button type="button" class="btn btn-primary btn-sm" id="kb-search-btn">Search</button>
+        </div>
+        <div id="kb-search-results" class="muted" style="margin-top:10px;font-size:12.5px"></div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 12px">Indexed Documents (${documents.length})</h3>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Title</th><th>Type</th><th>Chunks</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${documents.map((d) => `
+              <tr>
+                <td><strong>${esc(d.title)}</strong><div class="muted" style="font-size:12px">${esc(d.source_uri || "")}</div></td>
+                <td>${esc(d.source_type)}</td>
+                <td>${esc(d.chunk_count)}</td>
+                <td><span class="tag ${d.status === "indexed" ? "tag-ok" : "tag-muted"}">${esc(d.status)}</span></td>
+                <td style="display:flex;gap:6px">
+                  <button type="button" class="btn btn-secondary btn-sm" data-kb-reprocess="${esc(d.id)}">Reprocess</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-kb-del="${esc(d.id)}">Delete</button>
+                </td>
+              </tr>`).join("") || `<tr><td colspan="5" class="muted">No training documents uploaded yet.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+
+  let uploadedBase64 = "";
+  document.getElementById("kb-file-input")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let bin = "";
+    buf.forEach((b) => { bin += String.fromCharCode(b); });
+    uploadedBase64 = btoa(bin);
+  });
+
+  document.getElementById("kb-upload-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await apiFetch("/api/v2/knowledge/upload", {
+      method: "POST",
+      body: JSON.stringify({
+        title: fd.get("title"),
+        source_type: fd.get("source_type"),
+        content: fd.get("content") || "",
+        content_base64: uploadedBase64,
+      }),
+    });
+    await rerender();
+  });
+
+  document.getElementById("kb-url-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await apiFetch("/api/v2/knowledge/url", {
+      method: "POST",
+      body: JSON.stringify({ url: fd.get("url"), title: fd.get("title") || "" }),
+    });
+    await rerender();
+  });
+
+  document.getElementById("kb-search-btn")?.addEventListener("click", async () => {
+    const q = document.getElementById("kb-query-input")?.value || "";
+    const out = document.getElementById("kb-search-results");
+    if (!out) return;
+    const res = await apiFetch("/api/v2/knowledge/search", { method: "POST", body: JSON.stringify({ query: q }) });
+    out.innerHTML = res.grounding_available
+      ? res.hits.map((h) => `<div style="margin-bottom:6px"><strong>[${esc(h.title)} #${h.chunk_index}]</strong> ${esc(h.excerpt.slice(0, 180))}…</div>`).join("")
+      : `<em>${esc(res.guidance)}</em>`;
+  });
+
+  contentEl.querySelectorAll("[data-kb-reprocess]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await apiFetch(`/api/v2/knowledge/${btn.dataset.kbReprocess}/reprocess`, { method: "POST" });
+      await rerender();
+    });
+  });
+  contentEl.querySelectorAll("[data-kb-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await apiFetch(`/api/v2/knowledge/${btn.dataset.kbDel}`, { method: "DELETE" });
+      await rerender();
+    });
+  });
+}
+
+export async function renderAnalyticsWorkspace(contentEl) {
+  const data = await apiFetch("/api/v2/analytics/detailed");
+  const s = data.summary || {};
+  contentEl.innerHTML = `
+    <div style="display:flex;justify-content:flex-end;margin-bottom:12px">
+      <a class="btn btn-secondary btn-sm" href="/api/v2/analytics/export.csv" target="_blank" rel="noopener">Export Analytics CSV</a>
+    </div>
+    <div class="metric-strip card">
+      <div class="metric-cell"><span class="section-label">Total Calls</span><strong class="metric-value">${esc(s.total_calls ?? 0)}</strong><span class="metric-meta">${esc(s.answer_rate ?? 0)}% answer rate</span></div>
+      <div class="metric-cell"><span class="section-label">Avg Duration</span><strong class="metric-value">${esc(s.avg_duration_seconds ?? 0)}s</strong><span class="metric-meta">${esc(s.connected_calls ?? 0)} connected</span></div>
+      <div class="metric-cell"><span class="section-label">Qualified Leads</span><strong class="metric-value">${esc(s.qualified_leads ?? 0)}</strong><span class="metric-meta">${esc(s.conversion_rate ?? 0)}% conversion</span></div>
+      <div class="metric-cell"><span class="section-label">Credits Used</span><strong class="metric-value">₹${esc(s.credits_used ?? "0.00")}</strong><span class="metric-meta">₹${esc(s.cost_per_qualified_lead ?? 0)} / qualified</span></div>
+    </div>
+    <div class="bento-grid">
+      <div class="card">
+        <h3>Conversion Funnel</h3>
+        ${(data.funnel || []).map((f) => `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between"><span>${esc(f.stage)}</span><strong>${esc(f.count)}</strong></div><div style="height:8px;border-radius:4px;background:rgba(124,58,237,.15);margin-top:4px"><div style="height:8px;border-radius:4px;background:#7c3aed;width:${Math.min(100, Math.max(8, Number(f.count || 0) * 10))}%"></div></div></div>`).join("")}
+      </div>
+      <div class="card">
+        <h3>Calls by Outcome</h3>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Outcome</th><th>Count</th></tr></thead><tbody>
+          ${Object.entries(data.calls_by_outcome || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td><strong>${esc(v)}</strong></td></tr>`).join("") || `<tr><td colspan="2" class="muted">No call outcomes yet.</td></tr>`}
+        </tbody></table></div>
+      </div>
+    </div>`;
+}
+
+export async function renderIntegrationsWorkspace(contentEl, rerender) {
+  const [{ integrations = [] }, { audit = [] }] = await Promise.all([
+    apiFetch("/api/v2/integrations"),
+    apiFetch("/api/v2/integrations/audit"),
+  ]);
+  contentEl.innerHTML = `
+    <div id="integ-status" class="muted" style="margin-bottom:10px"></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px">
+      ${integrations.map((i) => `
+        <div class="card">
+          <strong>${esc(i.display_name)}</strong>
+          <div class="muted" style="margin:6px 0">Status: <span class="tag ${i.status === "connected" ? "tag-ok" : "tag-muted"}">${esc(i.status)}</span></div>
+          ${i.masked_credentials?.api_key ? `<div class="muted" style="font-size:12px">Key: <code>${esc(i.masked_credentials.api_key)}</code></div>` : ""}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+            ${i.status === "connected"
+              ? `<button type="button" class="btn btn-secondary btn-sm" data-test-int="${esc(i.provider)}">Test</button>
+                 <button type="button" class="btn btn-secondary btn-sm" data-rot-int="${esc(i.provider)}">Rotate</button>
+                 <button type="button" class="btn btn-secondary btn-sm" data-disc="${esc(i.provider)}">Disconnect</button>`
+              : `<button type="button" class="btn btn-primary btn-sm btn-voicely" data-conn="${esc(i.provider)}">Connect</button>
+                 <button type="button" class="btn btn-secondary btn-sm" data-test-int="${esc(i.provider)}">Check</button>`}
+          </div>
+        </div>`).join("")}
+    </div>
+    <div class="card">
+      <h3>Integration Change Audit (${audit.length})</h3>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Provider</th><th>Action</th><th>Actor</th><th>Time</th></tr></thead><tbody>
+        ${audit.slice(0, 15).map((a) => `<tr><td>${esc(a.provider)}</td><td>${esc(a.action)}</td><td>${esc(a.actor)}</td><td class="muted">${esc(a.created_at)}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No integration events recorded.</td></tr>`}
+      </tbody></table></div>
+    </div>`;
+
+  const statusBox = document.getElementById("integ-status");
+  contentEl.querySelectorAll("[data-conn],[data-rot-int]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const prov = btn.dataset.conn || btn.dataset.rotInt;
+      const apiKey = prompt(`Enter credential / API key for ${prov} (stored encrypted with Fernet; never shown again):`);
+      if (!apiKey) return;
+      const endpoint = btn.dataset.rotInt ? `/api/v2/integrations/${prov}/rotate` : `/api/v2/integrations/${prov}`;
+      await apiFetch(endpoint, { method: btn.dataset.rotInt ? "POST" : "PUT", body: JSON.stringify({ credentials: { api_key: apiKey }, config: {} }) });
+      await rerender();
+    });
+  });
+  contentEl.querySelectorAll("[data-test-int]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await apiFetch(`/api/v2/integrations/${btn.dataset.testInt}/test`, { method: "POST" });
+      if (statusBox) statusBox.textContent = `${res.provider}: ${res.message}`;
+    });
+  });
+  contentEl.querySelectorAll("[data-disc]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await apiFetch(`/api/v2/integrations/${btn.dataset.disc}`, { method: "DELETE" });
+      await rerender();
+    });
+  });
+}
+
+export async function renderTeamWorkspace(contentEl, me, rerender) {
+  const orgId = me.org_id || "";
+  const { members = [] } = await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members`);
+  const roles = ["owner", "admin", "member", "viewer"];
+  contentEl.innerHTML = `
+    <form id="invite-member-form" class="card">
+      <div class="card-head-brand" style="margin-bottom:10px"><span class="section-label">Workspace RBAC</span><h3>Add / Invite Team Member</h3></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end">
+        <label class="field"><span>Email</span><input class="input" name="email" type="email" placeholder="teammate@company.com" required /></label>
+        <label class="field"><span>Name</span><input class="input" name="display_name" placeholder="Full Name" /></label>
+        <label class="field"><span>Initial Password</span><input class="input" name="password" type="password" minlength="8" placeholder="TempPass123" required /></label>
+        <label class="field"><span>Role</span><select class="input" name="role">${roles.map((r) => `<option value="${r}" ${r === "member" ? "selected" : ""}>${r}</option>`).join("")}</select></label>
+        <button class="btn btn-primary btn-voicely" type="submit">+ Add Member</button>
+      </div>
+      <div id="team-msg" class="muted" style="margin-top:8px"></div>
+    </form>
+    <div class="card">
+      <h3>Workspace Members (${members.length})</h3>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Action</th></tr></thead><tbody>
+        ${members.map((m) => `
+          <tr>
+            <td><strong>${esc(m.email)}</strong></td>
+            <td>${esc(m.display_name || "—")}</td>
+            <td><select class="input input-sm" data-member-role="${esc(m.id)}">${roles.map((r) => `<option value="${r}" ${m.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></td>
+            <td>${m.id !== me.user_id ? `<button type="button" class="btn btn-secondary btn-sm" data-remove-member="${esc(m.id)}">Remove</button>` : `<span class="muted">You</span>`}</td>
+          </tr>`).join("")}
+      </tbody></table></div>
+    </div>`;
+
+  document.getElementById("invite-member-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members`, {
+        method: "POST",
+        body: JSON.stringify({
+          email: fd.get("email"),
+          display_name: fd.get("display_name") || "",
+          password: fd.get("password"),
+          role: fd.get("role") || "member",
+        }),
+      });
+      await rerender();
+    } catch (err) {
+      const msg = document.getElementById("team-msg");
+      if (msg) msg.textContent = err.message;
+    }
+  });
+  contentEl.querySelectorAll("[data-member-role]").forEach((sel) => {
+    sel.addEventListener("change", async () => {
+      await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members/${sel.dataset.memberRole}`, {
+        method: "PATCH",
+        body: JSON.stringify({ role: sel.value }),
+      });
+      await rerender();
+    });
+  });
+  contentEl.querySelectorAll("[data-remove-member]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Remove this member from the workspace?")) return;
+      await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members/${btn.dataset.removeMember}`, { method: "DELETE" });
+      await rerender();
+    });
+  });
+}
+
+export async function renderDevelopersWorkspace(contentEl, currentOrgId, rerender) {
+  const [{ api_keys = [] }, { webhooks = [] }, { deliveries = [] }] = await Promise.all([
+    apiFetch("/api/v2/auth/api-keys"),
+    apiFetch("/api/v2/webhooks"),
+    apiFetch("/api/v2/webhooks/deliveries"),
+  ]);
+  const ingestUrl = `${window.location.origin}/api/v2/leads/ingest/${encodeURIComponent(currentOrgId || "ORG_ID")}`;
+  contentEl.innerHTML = `
+    <div class="card">
+      <div class="card-head-brand" style="margin-bottom:8px"><span class="section-label">Lead Ingest API</span><h3>External Ads &amp; Form Webhook URL</h3></div>
+      <p class="muted">POST JSON leads from Meta Ads, Google Ads, IndiaMART, or forms with header <code>X-Voicely-API-Key</code>:</p>
+      <code style="display:block;padding:10px;border-radius:8px;background:var(--bg-subtle,rgba(0,0,0,.04));word-break:break-all">${esc(ingestUrl)}</code>
+    </div>
+    <div class="card">
+      <h3>Scoped API Keys (${api_keys.length})</h3>
+      <form id="add-key-form" style="display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;margin-bottom:12px">
+        <input class="input" name="name" placeholder="CRM Sync Key" required />
+        <input class="input" name="expires_in_days" type="number" min="1" max="365" placeholder="Days (90)" value="90" />
+        <input class="input" name="scopes" value="leads:write,calls:write,read:basic" placeholder="Scopes" />
+        <button class="btn btn-primary btn-sm btn-voicely" type="submit">Create Key</button>
+      </form>
+      <div id="new-key-banner" class="muted" style="margin-bottom:10px"></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Prefix</th><th>Scopes</th><th>Expires</th><th>Action</th></tr></thead><tbody>
+        ${api_keys.map((k) => `<tr><td>${esc(k.name)}</td><td><code>${esc(k.prefix)}…</code></td><td class="muted">${esc((k.scopes || []).join(", "))}</td><td class="muted">${esc((k.expires_at || "Never").slice(0, 10))}</td><td><button type="button" class="btn btn-secondary btn-sm" data-del-key="${esc(k.id)}">Revoke</button></td></tr>`).join("") || `<tr><td colspan="5" class="muted">No API keys created.</td></tr>`}
+      </tbody></table></div>
+    </div>
+    <div class="card">
+      <h3>Outbound Webhooks &amp; Delivery Retries (${webhooks.length})</h3>
+      <form id="add-wh-form" style="display:flex;gap:8px;margin-bottom:12px">
+        <input class="input" name="url" type="url" placeholder="https://your-app.com/webhooks/voicely" required />
+        <button class="btn btn-primary btn-sm btn-voicely" type="submit">+ Add Webhook</button>
+      </form>
+      <div id="wh-secret-banner" class="muted" style="margin-bottom:10px"></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>URL</th><th>Events</th><th>Actions</th></tr></thead><tbody>
+        ${webhooks.map((w) => `<tr><td><strong>${esc(w.url)}</strong></td><td class="muted">${esc((w.events || []).join(", "))}</td><td style="display:flex;gap:6px"><button type="button" class="btn btn-secondary btn-sm" data-wh-test="${esc(w.id)}">Test</button><button type="button" class="btn btn-secondary btn-sm" data-wh-rot="${esc(w.id)}">Rotate Secret</button><button type="button" class="btn btn-secondary btn-sm" data-wh-del="${esc(w.id)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="3" class="muted">No webhooks registered.</td></tr>`}
+      </tbody></table></div>
+      <h4 style="margin:14px 0 8px">Delivery Logs (${deliveries.length})</h4>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Event</th><th>Status</th><th>Attempts</th><th>Action</th></tr></thead><tbody>
+        ${deliveries.slice(0, 15).map((d) => `<tr><td>${esc(d.event_type)}</td><td><span class="tag tag-info">${esc(d.status)}</span></td><td>${esc(d.attempt_count || 0)}</td><td><button type="button" class="btn btn-secondary btn-sm" data-wh-retry="${esc(d.id)}">Retry</button></td></tr>`).join("") || `<tr><td colspan="4" class="muted">No webhook deliveries yet.</td></tr>`}
+      </tbody></table></div>
+    </div>`;
+
+  document.getElementById("add-key-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const scopes = String(fd.get("scopes") || "read:basic").split(",").map((s) => s.trim()).filter(Boolean);
+    const res = await apiFetch("/api/v2/auth/api-keys", {
+      method: "POST",
+      body: JSON.stringify({ name: fd.get("name"), expires_in_days: Number(fd.get("expires_in_days") || 90), scopes }),
+    });
+    await rerender();
+    const banner = document.getElementById("new-key-banner");
+    if (banner && res.api_key?.api_key) {
+      banner.innerHTML = `<strong>Copy API Key now (shown once):</strong> <code>${esc(res.api_key.api_key)}</code>`;
+    }
+  });
+  contentEl.querySelectorAll("[data-del-key]").forEach((btn) => {
+    btn.addEventListener("click", async () => { await apiFetch(`/api/v2/auth/api-keys/${btn.dataset.delKey}`, { method: "DELETE" }); await rerender(); });
+  });
+  document.getElementById("add-wh-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const res = await apiFetch("/api/v2/webhooks", { method: "POST", body: JSON.stringify({ url: fd.get("url"), events: ["call.completed", "lead.created"] }) });
+    await rerender();
+    const b = document.getElementById("wh-secret-banner");
+    if (b && res.webhook?.secret) b.innerHTML = `<strong>Signing Secret:</strong> <code>${esc(res.webhook.secret)}</code>`;
+  });
+  contentEl.querySelectorAll("[data-wh-test]").forEach((btn) => {
+    btn.addEventListener("click", async () => { await apiFetch(`/api/v2/webhooks/${btn.dataset.whTest}/test`, { method: "POST" }); await rerender(); });
+  });
+  contentEl.querySelectorAll("[data-wh-rot]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await apiFetch(`/api/v2/webhooks/${btn.dataset.whRot}/rotate-secret`, { method: "POST" });
+      const b = document.getElementById("wh-secret-banner");
+      if (b && res.webhook?.signing_secret) b.innerHTML = `<strong>New Signing Secret:</strong> <code>${esc(res.webhook.signing_secret)}</code>`;
+    });
+  });
+  contentEl.querySelectorAll("[data-wh-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => { await apiFetch(`/api/v2/webhooks/${btn.dataset.whDel}`, { method: "DELETE" }); await rerender(); });
+  });
+  contentEl.querySelectorAll("[data-wh-retry]").forEach((btn) => {
+    btn.addEventListener("click", async () => { await apiFetch(`/api/v2/webhooks/deliveries/${btn.dataset.whRetry}/retry`, { method: "POST" }); await rerender(); });
+  });
+}

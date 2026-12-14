@@ -1,0 +1,12 @@
+-- 003_saas_core_tables.down.sql
+DROP TABLE IF EXISTS campaign_contacts CASCADE;
+DROP TABLE IF EXISTS crm_activities CASCADE;
+DROP TABLE IF EXISTS crm_pipelines CASCADE;
+DROP TABLE IF EXISTS invoices CASCADE;
+DROP TABLE IF EXISTS usage_records CASCADE;
+DROP TABLE IF EXISTS subscriptions CASCADE;
+DROP TABLE IF EXISTS plans CASCADE;
+DROP TABLE IF EXISTS phone_numbers CASCADE;
+DROP TABLE IF EXISTS webhook_deliveries CASCADE;
+DROP TABLE IF EXISTS webhook_endpoints CASCADE;
+DROP TABLE IF EXISTS integrations CASCADE;

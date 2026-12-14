@@ -20,7 +20,9 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 
-from auth import require_auth
+from auth import require_superadmin
+from backend.security import safe_subpath
+from tenancy import AuthContext
 
 logger = logging.getLogger("inbound-voice-agent")
 
@@ -43,7 +45,7 @@ def _cdir(client_id: str) -> Path:
 
 
 @router.get("/api/platform/clients")
-async def api_platform_clients(user: str = Depends(require_auth)):
+async def api_platform_clients(ctx: AuthContext = Depends(require_superadmin)):
     from kb_compiler.bake import clients_root, load_cartridge_summary
     from kb_compiler.llm import STAGE_MODELS, SYNTH_MODEL
     from kb_compiler.pipeline import read_compile_state
@@ -59,7 +61,7 @@ async def api_platform_clients(user: str = Depends(require_auth)):
 
 
 @router.post("/api/platform/clients")
-async def api_platform_create_client(request: Request, user: str = Depends(require_auth)):
+async def api_platform_create_client(request: Request, ctx: AuthContext = Depends(require_superadmin)):
     """Create a cartridge: body = client.yaml fields as JSON."""
     import yaml
 
@@ -88,12 +90,12 @@ async def api_platform_create_client(request: Request, user: str = Depends(requi
     (cdir / "kb").mkdir(parents=True, exist_ok=True)
     (cdir / "client.yaml").write_text(
         yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    logger.info("[PLATFORM] Client %s created by %s", client_id, user)
+    logger.info("[PLATFORM] Client %s created by %s", client_id, ctx.email)
     return {"success": True, "client_id": client_id}
 
 
 @router.post("/api/platform/clients/{client_id}/kb")
-async def api_platform_upload_kb(client_id: str, request: Request, user: str = Depends(require_auth)):
+async def api_platform_upload_kb(client_id: str, request: Request, ctx: AuthContext = Depends(require_superadmin)):
     """Drop a KB file. Body: {"filename": "...", "content_base64": "..."} or {"content": "text"}."""
     cdir = _cdir(client_id)
     if not (cdir / "client.yaml").is_file():
@@ -133,7 +135,7 @@ async def api_platform_upload_kb(client_id: str, request: Request, user: str = D
 async def api_platform_delete_kb(
     client_id: str,
     filename: str = Query(...),
-    user: str = Depends(require_auth),
+    ctx: AuthContext = Depends(require_superadmin),
 ):
     cdir = _cdir(client_id)
     if not _SAFE_FILENAME_RE.match(filename) or "/" in filename or "\\" in filename:
@@ -145,7 +147,7 @@ async def api_platform_delete_kb(
 
 
 @router.post("/api/platform/clients/{client_id}/compile")
-async def api_platform_compile(client_id: str, user: str = Depends(require_auth)):
+async def api_platform_compile(client_id: str, ctx: AuthContext = Depends(require_superadmin)):
     """Run the full pipeline in the background; poll /status."""
     cdir = _cdir(client_id)
     if not (cdir / "client.yaml").is_file():
@@ -159,12 +161,12 @@ async def api_platform_compile(client_id: str, user: str = Depends(require_auth)
 
     task = asyncio.create_task(run_compile(client_id, REPO_ROOT), name=f"compile:{client_id}")
     _compile_tasks[client_id] = task
-    logger.info("[PLATFORM] Compile started for %s by %s", client_id, user)
+    logger.info("[PLATFORM] Compile started for %s by %s", client_id, ctx.email)
     return {"success": True, "message": "Compile started — poll /status"}
 
 
 @router.get("/api/platform/clients/{client_id}/status")
-async def api_platform_status(client_id: str, user: str = Depends(require_auth)):
+async def api_platform_status(client_id: str, ctx: AuthContext = Depends(require_superadmin)):
     from kb_compiler.pipeline import reconcile_state
 
     task = _compile_tasks.get(client_id)
@@ -175,7 +177,7 @@ async def api_platform_status(client_id: str, user: str = Depends(require_auth))
 
 
 @router.get("/api/platform/clients/{client_id}/review")
-async def api_platform_review(client_id: str, user: str = Depends(require_auth)):
+async def api_platform_review(client_id: str, ctx: AuthContext = Depends(require_superadmin)):
     """The human gate data: artifacts + grounding facts + validation + critic."""
     from kb_compiler.bake import load_lock
 
@@ -195,25 +197,25 @@ async def api_platform_review(client_id: str, user: str = Depends(require_auth))
 
 
 @router.post("/api/platform/clients/{client_id}/approve")
-async def api_platform_approve(client_id: str, user: str = Depends(require_auth)):
+async def api_platform_approve(client_id: str, ctx: AuthContext = Depends(require_superadmin)):
     """Sign off + install into the live engine (backs up replaced packs)."""
     from kb_compiler.bake import approve_and_apply
 
-    result = approve_and_apply(_cdir(client_id), REPO_ROOT, approved_by=user)
+    result = approve_and_apply(_cdir(client_id), REPO_ROOT, approved_by=ctx.email)
     if not result.get("success"):
         raise HTTPException(status_code=409, detail=result.get("error") or "Apply refused")
     return result
 
 
 @router.post("/api/platform/clients/{client_id}/ship")
-async def api_platform_ship_codebase(client_id: str, user: str = Depends(require_auth)):
+async def api_platform_ship_codebase(client_id: str, ctx: AuthContext = Depends(require_superadmin)):
     """After approve: build a full client codebase ZIP (template + approved config, no secrets)."""
     from ship.packager import ShipError, build_client_codebase_zip
 
     cdir = _cdir(client_id)
     try:
         payload, filename, meta = build_client_codebase_zip(
-            REPO_ROOT, client_id, shipped_by=user
+            REPO_ROOT, client_id, shipped_by=ctx.email
         )
     except ShipError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -229,7 +231,7 @@ async def api_platform_ship_codebase(client_id: str, user: str = Depends(require
     (ship_dir / "LATEST.txt").write_text(filename, encoding="utf-8")
     meta_path = ship_dir / f"{filename}.meta.json"
     meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    logger.info("[PLATFORM] Shipped codebase %s for %s by %s", filename, client_id, user)
+    logger.info("[PLATFORM] Shipped codebase %s for %s by %s", filename, client_id, ctx.email)
     pcm = meta.get("prebake_pcm") or 0
     msg = "Full production codebase ready — no API keys included"
     if pcm:
@@ -251,7 +253,7 @@ async def api_platform_ship_codebase(client_id: str, user: str = Depends(require
 
 
 @router.get("/api/platform/clients/{client_id}/ship/download")
-async def api_platform_ship_download(client_id: str, user: str = Depends(require_auth)):
+async def api_platform_ship_download(client_id: str, ctx: AuthContext = Depends(require_superadmin)):
     """Download the latest shipped client codebase ZIP."""
     import io
 
@@ -261,8 +263,8 @@ async def api_platform_ship_download(client_id: str, user: str = Depends(require
     if not latest.is_file():
         raise HTTPException(status_code=404, detail="No shipment yet — click Create codebase first")
     filename = latest.read_text(encoding="utf-8").strip()
-    path = ship_dir / filename
-    if not path.is_file():
+    path = safe_subpath(ship_dir, filename)
+    if not path or not path.is_file():
         raise HTTPException(status_code=404, detail="Shipment file missing — rebuild")
     data = path.read_bytes()
     return StreamingResponse(
@@ -277,7 +279,7 @@ async def api_platform_ship_download(client_id: str, user: str = Depends(require
 
 
 @router.get("/api/platform/clients/{client_id}/download")
-async def api_platform_download_knowledge(client_id: str, user: str = Depends(require_auth)):
+async def api_platform_download_knowledge(client_id: str, ctx: AuthContext = Depends(require_superadmin)):
     """Download the full compiled knowledge cartridge as a ZIP folder.
 
     Includes packs, persona, lock, source KB, facts, artifacts, validation/critic
@@ -293,7 +295,7 @@ async def api_platform_download_knowledge(client_id: str, user: str = Depends(re
 
     # Prefer a compiled cartridge; still allow sources-only export if never compiled
     try:
-        payload, filename, meta = build_cartridge_export_zip(cdir, exported_by=user)
+        payload, filename, meta = build_cartridge_export_zip(cdir, exported_by=ctx.email)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
@@ -302,7 +304,7 @@ async def api_platform_download_knowledge(client_id: str, user: str = Depends(re
 
     logger.info(
         "[PLATFORM] Knowledge export %s by %s — %s files, %d byte zip",
-        client_id, user, (meta.get("package") or {}).get("file_count"), len(payload),
+        client_id, ctx.email, (meta.get("package") or {}).get("file_count"), len(payload),
     )
     headers = {
         "Content-Disposition": f'attachment; filename="{filename}"',
@@ -319,7 +321,7 @@ async def api_platform_download_knowledge(client_id: str, user: str = Depends(re
 
 
 @router.post("/api/platform/clients/{client_id}/fix")
-async def api_platform_fix(client_id: str, request: Request, user: str = Depends(require_auth)):
+async def api_platform_fix(client_id: str, request: Request, ctx: AuthContext = Depends(require_superadmin)):
     """Human fix box on Platform: write typed solutions into the cartridge,
     optionally patch client.yaml (persona/company/industry), then recompile.
 
@@ -369,7 +371,7 @@ async def api_platform_fix(client_id: str, request: Request, user: str = Depends
     fix_path = kb_dir / "_platform_fixes.md"
     entry = (
         f"\n\n## Platform fix — {stamp}\n"
-        f"Author: {user}\n\n"
+        f"Author: {ctx.email}\n\n"
         f"### Errors being fixed\n{findings_block}\n\n"
         f"### Human solutions (authoritative)\n{instructions.strip()}\n"
     )
@@ -473,7 +475,7 @@ async def api_platform_fix(client_id: str, request: Request, user: str = Depends
     # 3) Kick full recompile so packs re-ground on fixes + updated persona
     task = asyncio.create_task(run_compile(client_id, REPO_ROOT), name=f"compile:{client_id}")
     _compile_tasks[client_id] = task
-    logger.info("[PLATFORM] Fix applied for %s by %s — recompile started", client_id, user)
+    logger.info("[PLATFORM] Fix applied for %s by %s — recompile started", client_id, ctx.email)
     return {
         "success": True,
         "message": "Fix saved — recompile started",
@@ -487,7 +489,7 @@ async def api_platform_fix(client_id: str, request: Request, user: str = Depends
 # THE UI — /platform (token from localStorage 'voicely-auth-token')
 # ═════════════════════════════════════════════════════════════════════════════
 
-@router.get("/platform", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/admin/compiler", response_class=HTMLResponse, include_in_schema=False)
 async def platform_page():
     return HTMLResponse(content=_PLATFORM_HTML)
 

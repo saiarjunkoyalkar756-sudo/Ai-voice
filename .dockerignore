@@ -1,0 +1,12 @@
+.git/
+__pycache__/
+*.pyc
+.pytest_cache/
+_extracted/
+*.zip
+.env
+*.sqlite3
+*.log
+tests/
+data/
+logs/

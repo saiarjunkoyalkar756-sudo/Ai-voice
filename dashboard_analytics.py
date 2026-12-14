@@ -749,6 +749,8 @@ def leads_to_csv(leads: list[dict], include_recording: bool = True) -> str:
         fields.append("Recording URL")
     writer = csv.DictWriter(output, fieldnames=fields)
     writer.writeheader()
+    from backend.security import sanitize_csv_row
+
     for lead in leads:
         row = {
             "Name": lead.get("caller_name", ""),
@@ -762,5 +764,5 @@ def leads_to_csv(leads: list[dict], include_recording: bool = True) -> str:
         }
         if include_recording:
             row["Recording URL"] = lead.get("recording_url", "")
-        writer.writerow(row)
+        writer.writerow(sanitize_csv_row(row))
     return output.getvalue()

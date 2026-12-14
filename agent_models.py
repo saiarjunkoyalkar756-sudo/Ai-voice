@@ -245,6 +245,9 @@ class AgentCreateFromDescription(BaseModel):
 
     description: str = Field(..., min_length=10, max_length=8000)
     use_cases: list[str] = Field(default_factory=list)
+    language: str | None = None
+    tts_provider: str | None = None
+    tts_voice_id: str | None = None
 
 
 class AgentAiEditRequest(BaseModel):

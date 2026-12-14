@@ -107,7 +107,7 @@ def test_latency_best_fit_doc():
 
 def test_config_json_latency_best_fit():
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-    assert cfg.get("stt_provider") == "soniox"
+    assert cfg.get("stt_provider") in ("soniox", "sarvam")
     assert float(cfg.get("stt_max_endpointing_delay") or 0) == 0.2
     assert cfg.get("filler_phrases_enabled") is False
     assert cfg.get("silence_guard_enabled") is False

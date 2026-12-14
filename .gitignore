@@ -17,7 +17,9 @@ VOICELY_MASTER_GUIDE.md
 VOICELY_SETUP_REQUIREMENTS.md
 *SECRETS*
 *PENTEST*
-docs/
+docs/*
+!docs/*.md
+data/kb_private/
 logs/
 *.log
 *.ogg

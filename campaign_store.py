@@ -220,16 +220,18 @@ def export_not_lifted_csv(campaign_id: str) -> str:
             "updated_at",
         ]
     )
+    from backend.security import sanitize_csv_cell
+
     for row in rows:
         writer.writerow(
             [
-                row.get("phone", ""),
-                row.get("status", ""),
-                row.get("message", ""),
-                row.get("dispatch_id", ""),
-                row.get("call_log_id", ""),
-                row.get("duration_seconds", ""),
-                row.get("updated_at", ""),
+                sanitize_csv_cell(row.get("phone", "")),
+                sanitize_csv_cell(row.get("status", "")),
+                sanitize_csv_cell(row.get("message", "")),
+                sanitize_csv_cell(row.get("dispatch_id", "")),
+                sanitize_csv_cell(row.get("call_log_id", "")),
+                sanitize_csv_cell(row.get("duration_seconds", "")),
+                sanitize_csv_cell(row.get("updated_at", "")),
             ]
         )
     return buf.getvalue()

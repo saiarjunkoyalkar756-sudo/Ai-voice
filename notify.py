@@ -142,8 +142,14 @@ async def send_webhook(webhook_url: str, event_type: str, payload: dict) -> bool
     """Deliver an event to a configurable webhook URL (for CRM embeds)."""
     if not webhook_url:
         return False
+    from backend.security import validate_safe_external_url
+
+    ok_url, reason = validate_safe_external_url(webhook_url)
+    if not ok_url:
+        logger.warning("[WEBHOOK] Blocked unsafe webhook URL: %s", reason)
+        return False
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
             resp = await client.post(
                 webhook_url,
                 json={

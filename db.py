@@ -285,6 +285,30 @@ async def save_call_log(
             try:
                 res = supabase.table("call_logs").insert(data).execute()
                 logger.info(f"Saved call log for {phone} ({label})")
+                try:
+                    from workers.usage_worker import record_call_usage
+                    from tenancy import DEFAULT_ORG_ID
+
+                    resolved_org = str(data.get("org_id") or DEFAULT_ORG_ID)
+                    inserted_row = (res.data or [{}])[0] if hasattr(res, "data") else {}
+                    cid = str(room_id or inserted_row.get("id") or f"lk_{phone}_{duration}")
+                    st = str(call_status or "completed").lower()
+                    is_failed = st in {"failed", "error", "no_answer", "busy"} and int(duration or 0) == 0
+                    record_call_usage(
+                        resolved_org,
+                        cid,
+                        duration_seconds=max(0, int(duration or 0)),
+                        provider="livekit_sip",
+                        provider_call_id=str(room_id or cid),
+                        campaign_id=str(bulk_call_id) if bulk_call_id else None,
+                        agent_id=str(agent_id) if agent_id else None,
+                        phone_number_id=str(from_number) if from_number else None,
+                        connected=not is_failed and int(duration or 0) > 0,
+                        failed=is_failed,
+                        failure_reason=st if is_failed else "",
+                    )
+                except Exception as bill_exc:
+                    logger.debug(f"Billing usage hook skipped: {bill_exc}")
                 return {"success": True, "data": res.data}
             except Exception as e:
                 err = str(e)
@@ -379,13 +403,14 @@ async def fetch_call_logs_or_transcripts(limit: int = 50, *, include_transcript:
     try:
         # Pull enough rows to reconstruct recent conversations by room.
         transcript_limit = max(500, limit * 40)
-        res = (
+        transcript_q = (
             supabase.table("call_transcripts")
             .select("call_room_id, phone, role, content, created_at")
             .order("created_at", desc=True)
             .limit(transcript_limit)
-            .execute()
         )
+        transcript_q = apply_org_filter(transcript_q)
+        res = transcript_q.execute()
         rows = res.data or []
         if not rows:
             return []
@@ -451,7 +476,7 @@ async def fetch_call_logs_or_transcripts(limit: int = 50, *, include_transcript:
             normalized_phone = normalize_phone_number(room_data.get("phone"))
             if not normalized_phone or normalized_phone in ("unknown", "demo"):
                 normalized_phone = _extract_phone_from_room_id(room_data["room_id"])
-            stable_name = fetch_stable_caller_name(normalized_phone)
+            stable_name = await fetch_stable_caller_name(normalized_phone)
             resolved_name = stable_name or ""
 
             recovered.append(
@@ -493,7 +518,7 @@ async def fetch_bookings() -> list:
     if not supabase:
         return []
     try:
-        res = (
+        bookings_q = (
             supabase.table("call_logs")
             .select("id, phone_number, summary, created_at, appointment_time, caller_name, was_booked, recording_url")
             .eq("was_booked", True)
@@ -501,8 +526,9 @@ async def fetch_bookings() -> list:
             .neq("phone_number", "demo")
             .order("appointment_time", desc=True)
             .limit(500)
-            .execute()
         )
+        bookings_q = apply_org_filter(bookings_q)
+        res = bookings_q.execute()
         bookings = res.data or []
         bookings.sort(key=lambda x: (str(x.get("appointment_time") or ""), str(x.get("created_at") or "")), reverse=True)
         return bookings
@@ -510,15 +536,16 @@ async def fetch_bookings() -> list:
         err = str(e)
         if _is_schema_error(err):
             try:
-                res = (
+                fallback_q = (
                     supabase.table("call_logs")
                     .select("id, phone_number, summary, created_at, appointment_time, recording_url")
                     .not_.is_("appointment_time", "null")
                     .neq("phone_number", "demo")
                     .order("created_at", desc=True)
                     .limit(500)
-                    .execute()
                 )
+                fallback_q = apply_org_filter(fallback_q)
+                res = fallback_q.execute()
                 rows = res.data or []
                 bookings = []
                 for r in rows:
@@ -563,12 +590,13 @@ async def fetch_stats() -> dict:
     if not supabase:
         return _empty
     try:
-        rows = (
+        stats_q = (
             supabase.table("call_logs")
             .select("duration_seconds, summary, phone_number, was_booked")
             .neq("phone_number", "demo")
-            .execute()
-        ).data or []
+        )
+        stats_q = apply_org_filter(stats_q)
+        rows = stats_q.execute().data or []
         total = len(rows)
         bookings = 0
         for r in rows:
@@ -670,6 +698,7 @@ async def save_local_appointment(
                     "whatsapp_sent": whatsapp_sent,
                 },
             }
+            payload = inject_org_id(payload)
             res = supabase.table("calendar_bookings").insert(payload).execute()
             if res.data:
                 row = res.data[0] if isinstance(res.data, list) else res.data
@@ -790,7 +819,7 @@ async def save_site_visit(
     }
 
     local_records = _load_local_site_visits()
-    local_records.append(record)
+    local_records.append(inject_org_id(record))
     _save_local_site_visits(local_records)
 
     supabase = None
@@ -818,6 +847,7 @@ async def save_site_visit(
                     "listing_id": listing_id or None,
                 },
             }
+            payload = inject_org_id(payload)
             res = supabase.table("calendar_bookings").insert(payload).execute()
             if res.data:
                 row = res.data[0] if isinstance(res.data, list) else res.data
@@ -841,13 +871,14 @@ async def fetch_site_visits(limit: int = 500) -> list[dict]:
     supabase = await get_supabase()
     if supabase:
         try:
-            res = (
+            visits_q = (
                 supabase.table("calendar_bookings")
                 .select("id, phone, listing_id, scheduled_at, status, notes, metadata, created_at")
                 .order("scheduled_at", desc=True)
                 .limit(limit)
-                .execute()
             )
+            visits_q = apply_org_filter(visits_q)
+            res = visits_q.execute()
             for row in res.data or []:
                 metadata = row.get("metadata") or {}
                 if metadata.get("type") != "site_visit":
@@ -875,7 +906,12 @@ async def fetch_site_visits(limit: int = 500) -> list[dict]:
         except Exception as exc:
             logger.debug("fetch_site_visits supabase failed: %s", exc)
 
+    from tenancy import get_request_org_id, org_filter_active
+
+    active_org = get_request_org_id() if org_filter_active() else None
     for record in _load_local_site_visits():
+        if active_org and record.get("org_id") and str(record.get("org_id")) != str(active_org):
+            continue
         key = f"{record.get('phone')}:{record.get('scheduled_at')}"
         if key in seen:
             continue
@@ -903,9 +939,14 @@ async def update_site_visit_status(visit_id: str, status: str) -> dict:
         return {"success": False, "message": "Visit id is required"}
 
     updated_record: dict | None = None
+    from tenancy import get_request_org_id, org_filter_active
+
+    active_org = get_request_org_id() if org_filter_active() else None
     local_records = _load_local_site_visits()
     for record in local_records:
         if str(record.get("id")) == visit_key:
+            if active_org and record.get("org_id") and str(record.get("org_id")) != str(active_org):
+                continue
             record["status"] = normalized_status
             updated_record = dict(record)
             break
@@ -915,12 +956,13 @@ async def update_site_visit_status(visit_id: str, status: str) -> dict:
     supabase = await get_supabase()
     if supabase:
         try:
-            res = (
+            upd_q = (
                 supabase.table("calendar_bookings")
                 .update({"status": normalized_status})
                 .eq("id", visit_key)
-                .execute()
             )
+            upd_q = apply_org_filter(upd_q)
+            res = upd_q.execute()
             row = (res.data or [None])[0]
             if row:
                 metadata = row.get("metadata") or {}
@@ -959,13 +1001,14 @@ async def get_call_log(call_id: str) -> dict | None:
         return None
     for attempt in range(_MAX_RETRIES):
         try:
-            res = (
+            call_q = (
                 supabase.table("call_logs")
                 .select("*")
                 .eq("id", str(call_id))
                 .limit(1)
-                .execute()
             )
+            call_q = apply_org_filter(call_q)
+            res = call_q.execute()
             rows = res.data or []
             return rows[0] if rows else None
         except Exception as e:
@@ -984,12 +1027,13 @@ async def update_call_log(call_id: str, updates: dict) -> bool:
         return False
     for attempt in range(_MAX_RETRIES):
         try:
-            res = (
+            upd_call_q = (
                 supabase.table("call_logs")
                 .update(updates)
                 .eq("id", str(call_id))
-                .execute()
             )
+            upd_call_q = apply_org_filter(upd_call_q)
+            res = upd_call_q.execute()
             return bool(res.data)
         except Exception as e:
             if _is_retryable(str(e)) and attempt < _MAX_RETRIES - 1:

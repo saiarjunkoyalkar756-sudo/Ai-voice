@@ -86,15 +86,21 @@ async def execute_post_call_actions(
     payload = _build_payload(action, {**call_data, "call_status": normalized_status})
 
     if method in ("webhook", "both") and action.webhook_url:
-        headers = dict(action.webhook_headers or {})
-        headers.setdefault("Content-Type", "application/json")
-        try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(action.webhook_url, json=payload, headers=headers)
-                resp.raise_for_status()
-            logger.info("[POST-CALL] Webhook delivered to %s", action.webhook_url)
-        except Exception as exc:
-            logger.warning("[POST-CALL] Webhook failed: %s", exc)
+        from backend.security import validate_safe_external_url
+
+        ok_url, reason = validate_safe_external_url(action.webhook_url)
+        if not ok_url:
+            logger.warning("[POST-CALL] Webhook blocked (SSRF guard): %s", reason)
+        else:
+            headers = dict(action.webhook_headers or {})
+            headers.setdefault("Content-Type", "application/json")
+            try:
+                async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+                    resp = await client.post(action.webhook_url, json=payload, headers=headers)
+                    resp.raise_for_status()
+                logger.info("[POST-CALL] Webhook delivered to %s", action.webhook_url)
+            except Exception as exc:
+                logger.warning("[POST-CALL] Webhook failed: %s", exc)
 
     if method in ("email", "both") and action.email_recipients:
         logger.info(

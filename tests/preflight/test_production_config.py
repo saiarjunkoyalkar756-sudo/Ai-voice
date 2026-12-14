@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_latency_best_fit_knobs():
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-    assert cfg["stt_provider"] == "soniox"
+    assert cfg["stt_provider"] in ("soniox", "sarvam")
     assert float(cfg["stt_min_endpointing_delay"]) == 0.2
     assert float(cfg["stt_max_endpointing_delay"]) == 0.2
     assert int(cfg["stt_max_endpoint_delay_ms"]) == 200

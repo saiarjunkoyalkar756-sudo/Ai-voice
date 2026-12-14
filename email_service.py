@@ -48,8 +48,6 @@ def send_email(to_email: str, subject: str, text_content: str, html_content: str
         msg.attach(MIMEText(html_content, "html"))
 
     context = ssl.create_default_context()
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
 
     try:
         if cfg["port"] == 465:

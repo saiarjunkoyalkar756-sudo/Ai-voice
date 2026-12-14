@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 
@@ -209,7 +210,8 @@ async def whatsapp_events_stream(
 
 @router.post("/internal/message-ingested")
 async def whatsapp_internal_message_ingested(body: MessageIngestedBody, request: Request):
-    if WHATSAPP_INTERNAL_SECRET and request.headers.get("X-Internal-Secret") != WHATSAPP_INTERNAL_SECRET:
+    provided_secret = request.headers.get("X-Internal-Secret", "")
+    if not WHATSAPP_INTERNAL_SECRET or not hmac.compare_digest(provided_secret, WHATSAPP_INTERNAL_SECRET):
         raise HTTPException(status_code=403, detail="forbidden")
     publish(
         body.org_id,

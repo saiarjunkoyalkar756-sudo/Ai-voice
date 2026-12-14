@@ -10,6 +10,7 @@ from datetime import datetime, time, timezone
 from typing import Any
 
 import db
+from tenancy import apply_org_filter
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +164,9 @@ async def fetch_agent_name_map() -> dict[str, str]:
     if not sb:
         return {}
     try:
-        res = sb.table("agents").select("id,name").execute()
+        query = sb.table("agents").select("id,name")
+        query = apply_org_filter(query)
+        res = query.execute()
         return {str(row["id"]): str(row.get("name") or "") for row in (res.data or [])}
     except Exception as exc:
         logger.warning("fetch_agent_name_map failed: %s", exc)
@@ -186,6 +189,7 @@ async def fetch_filtered_calls(
     for attempt in range(_MAX_RETRIES):
         try:
             query = sb.table("call_logs").select(columns, count="exact")
+            query = apply_org_filter(query)
             query = apply_call_log_filters(query, params)
             query = query.order("created_at", desc=True)
             if params.max_rows is not None:
@@ -213,13 +217,9 @@ async def fetch_call_by_id(call_id: str) -> dict | None:
 
     for attempt in range(_MAX_RETRIES):
         try:
-            res = (
-                sb.table("call_logs")
-                .select("*")
-                .eq("id", call_id)
-                .limit(1)
-                .execute()
-            )
+            query = sb.table("call_logs").select("*").eq("id", call_id)
+            query = apply_org_filter(query)
+            res = query.limit(1).execute()
             rows = res.data or []
             return rows[0] if rows else None
         except Exception as exc:

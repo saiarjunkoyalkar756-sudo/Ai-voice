@@ -54,7 +54,7 @@ class LoginBody(BaseModel):
 
 class RegisterBody(BaseModel):
     email: str
-    password: str = Field(min_length=8)
+    password: str = Field(min_length=8, max_length=72)
     display_name: str = ""
     org_name: str | None = None
 
@@ -64,6 +64,15 @@ class RegisterBody(BaseModel):
         v = v.strip().lower()
         if "@" not in v or "." not in v.split("@")[-1]:
             raise ValueError("Invalid email address")
+        return v
+
+    @field_validator("password")
+    @classmethod
+    def _validate_password_strength(cls, v: str) -> str:
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("Password exceeds maximum length of 72 bytes")
+        if not any(ch.isalpha() for ch in v) or not any(ch.isdigit() for ch in v):
+            raise ValueError("Password must contain at least one letter and one number")
         return v
 
 
@@ -195,6 +204,8 @@ async def api_register(body: RegisterBody):
             org_name=body.org_name,
         )
         token, org_id, role = _issue_token_for_user(user, org.get("id"))
+        from backend.auth import session_manager
+        refresh_tok = session_manager.issue_refresh_token(user["id"], user["email"], org_id, role, bool(user.get("is_superadmin", False)))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -204,6 +215,7 @@ async def api_register(body: RegisterBody):
     response = JSONResponse(
         {
             "access_token": token,
+            "refresh_token": refresh_tok,
             "token_type": "bearer",
             "user": {"id": user["id"], "email": user["email"], "display_name": user.get("display_name")},
             "organization": org,
@@ -460,11 +472,15 @@ async def api_remove_member(
     return {"success": True}
 
 
-def perform_login(body: LoginBody) -> dict:
-    """Shared login logic for ui_server route."""
+def perform_login(body: LoginBody, *, client_key: str = "global") -> dict:
+    """Shared login logic for ui_server route with brute-force rate limiting."""
+    from backend.security import auth_rate_limiter
+    from backend.auth import session_manager
+
     ensure_bootstrap()
     identifier = _login_identifier(body)
     password = body.password
+    auth_rate_limiter.check_or_raise(f"login:{identifier or client_key}", limit=10, window_seconds=60)
 
     user = authenticate(identifier, password)
     if not user:
@@ -476,6 +492,7 @@ def perform_login(body: LoginBody) -> dict:
         if not user:
             raise HTTPException(status_code=401, detail="Invalid credentials")
 
+    auth_rate_limiter.clear(f"login:{identifier or client_key}")
     org_id = body.org_id
     if body.org_code and not org_id:
         org = get_organization_by_slug(body.org_code)
@@ -488,9 +505,11 @@ def perform_login(body: LoginBody) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
+    refresh_tok = session_manager.issue_refresh_token(user["id"], user["email"], org_id, role, bool(user.get("is_superadmin", False)))
     orgs = list_user_orgs(user["id"])
     return {
         "access_token": token,
+        "refresh_token": refresh_tok,
         "token_type": "bearer",
         "email": user["email"],
         "user_id": user["id"],
@@ -517,12 +536,21 @@ class ForgotPasswordRequestBody(BaseModel):
 class ForgotPasswordResetBody(BaseModel):
     email: str
     otp: str = Field(min_length=6, max_length=6)
-    new_password: str = Field(min_length=8)
+    new_password: str = Field(min_length=8, max_length=72)
 
     @field_validator("email")
     @classmethod
     def _validate_email(cls, v: str) -> str:
         return v.strip().lower()
+
+    @field_validator("new_password")
+    @classmethod
+    def _validate_new_password(cls, v: str) -> str:
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("Password exceeds maximum length of 72 bytes")
+        if not any(ch.isalpha() for ch in v) or not any(ch.isdigit() for ch in v):
+            raise ValueError("Password must contain at least one letter and one number")
+        return v
 
 
 class OtpLoginRequestBody(BaseModel):
@@ -565,9 +593,12 @@ async def api_forgot_password_request(body: ForgotPasswordRequestBody):
 @router.post("/auth/forgot-password/reset")
 async def api_forgot_password_reset(body: ForgotPasswordResetBody):
     ensure_bootstrap()
+    from backend.auth import session_manager
+    from backend.security import auth_rate_limiter
     from otp_service import verify_otp
 
     email = body.email
+    auth_rate_limiter.check_or_raise(f"reset:{email}", limit=8, window_seconds=300)
     valid, msg = verify_otp(email, body.otp, purpose="Password Reset", mark_used=True)
     if not valid:
         raise HTTPException(status_code=400, detail=msg)
@@ -580,7 +611,9 @@ async def api_forgot_password_reset(body: ForgotPasswordResetBody):
     if not updated:
         raise HTTPException(status_code=500, detail="Failed to update password. Please try again.")
 
-    return {"success": True, "message": "Password reset successfully. You can now sign in."}
+    session_manager.revoke_user(str(user["id"]))
+    auth_rate_limiter.clear(f"reset:{email}")
+    return {"success": True, "message": "Password reset successfully. Existing sessions were signed out."}
 
 
 @router.post("/auth/otp-login/request")
@@ -591,23 +624,27 @@ async def api_otp_login_request(body: OtpLoginRequestBody):
     email = body.email
     user = get_user_by_email(email)
     if not user:
-        raise HTTPException(status_code=404, detail="No registered account found with this email.")
+        # Generic 200 prevents email enumeration
+        return {"success": True, "message": "If this email is registered, a sign-in verification code has been sent."}
 
     success, msg = create_and_send_otp(email, purpose="Sign In")
     if not success:
         raise HTTPException(status_code=429 if "wait" in msg.lower() else 500, detail=msg)
 
-    return {"success": True, "message": "Sign-in verification code sent to your email."}
+    return {"success": True, "message": "If this email is registered, a sign-in verification code has been sent."}
 
 
 @router.post("/auth/otp-login/verify")
 async def api_otp_login_verify(body: OtpLoginVerifyBody):
     ensure_bootstrap()
+    from backend.auth import session_manager
+    from backend.security import auth_rate_limiter
     from otp_service import verify_otp
     from fastapi.responses import JSONResponse
     import os
 
     email = body.email
+    auth_rate_limiter.check_or_raise(f"otp_verify:{email}", limit=8, window_seconds=300)
     valid, msg = verify_otp(email, body.otp, purpose="Sign In", mark_used=True)
     if not valid:
         raise HTTPException(status_code=400, detail=msg)
@@ -616,11 +653,14 @@ async def api_otp_login_verify(body: OtpLoginVerifyBody):
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
 
+    auth_rate_limiter.clear(f"otp_verify:{email}")
     token, org_id, role = _issue_token_for_user(user)
+    refresh_tok = session_manager.issue_refresh_token(user["id"], user["email"], org_id, role, bool(user.get("is_superadmin", False)))
     orgs = list_user_orgs(user["id"])
 
     payload = {
         "access_token": token,
+        "refresh_token": refresh_tok,
         "token_type": "bearer",
         "email": user["email"],
         "user_id": user["id"],

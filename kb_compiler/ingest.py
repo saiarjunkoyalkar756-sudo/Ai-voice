@@ -111,29 +111,19 @@ def _read_file(path: Path) -> str:
 
 
 def _fetch_url(url: str) -> str:
-    # SECURITY: Block private/internal IP ranges (SSRF)
-    try:
-        from urllib.parse import urlparse
-        import socket
-        hostname = urlparse(url).hostname or ""
-        _BLOCKED_PREFIXES = ("169.254.", "127.", "10.", "192.168.", "::1", "localhost")
-        if any(hostname.lower().startswith(p) for p in _BLOCKED_PREFIXES):
-            logger.warning("[INGEST] SSRF blocked — private host rejected: %s", hostname)
-            return ""
-        if not _is_url_allowed(url):
-            logger.warning("[INGEST] SSRF blocked — domain not in KB_ALLOWED_DOMAINS: %s", hostname)
-            return ""
-    except Exception:
-        pass
-    try:
-        import httpx
+    # SECURITY: Fail-closed SSRF validation (DNS resolution + IPv4/IPv6 private blocks + redirect re-check)
+    from backend.security import safe_http_get
+    import os
 
-        resp = httpx.get(url, timeout=30.0, follow_redirects=True)
+    raw_domains = os.environ.get("KB_ALLOWED_DOMAINS", "").strip()
+    allowed = {d.strip().lower() for d in raw_domains.split(",") if d.strip()} if raw_domains else None
+    try:
+        resp = safe_http_get(url, timeout=30.0, max_redirects=3, allowed_domains=allowed)
         resp.raise_for_status()
         ctype = resp.headers.get("content-type", "")
         return _strip_html(resp.text) if "html" in ctype else resp.text
     except Exception as exc:
-        logger.warning("[INGEST] URL fetch failed %s: %s", url, exc)
+        logger.warning("[INGEST] SSRF/URL fetch blocked or failed %s: %s", url, exc)
         return ""
 
 
@@ -164,13 +154,21 @@ def ingest_sources(sources: list[str], base_dir: Path) -> list[dict[str, Any]]:
         if src.startswith(("http://", "https://")):
             chunks.extend(_chunk(_fetch_url(src), src))
             continue
-        # SECURITY: Absolute paths are forbidden — could read server files (CRITICAL-10)
+        # SECURITY: Enforce strict containment inside base_dir (reject absolute paths & .. traversal)
+        from backend.security import safe_subpath
+
         if Path(src).is_absolute():
             logger.warning("[INGEST] SECURITY: Absolute path rejected in knowledge_sources: %s", src)
             continue
-        pattern = Path(src)
-        candidates: list[Path]
-        candidates = sorted(base_dir.glob(src)) if any(c in src for c in "*?[") else [base_dir / src]
+        base_resolved = base_dir.resolve()
+        if any(c in src for c in "*?["):
+            if ".." in Path(src).parts:
+                logger.warning("[INGEST] SECURITY: Path traversal rejected in glob: %s", src)
+                continue
+            candidates = [p for p in sorted(base_resolved.glob(src)) if p.resolve().is_relative_to(base_resolved)]
+        else:
+            target = safe_subpath(base_resolved, src)
+            candidates = [target] if target else []
         for path in candidates:
             if path.is_file():
                 chunks.extend(_chunk(_read_file(path), path.name))

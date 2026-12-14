@@ -2429,7 +2429,7 @@ body.vk-login-page .vk-login-shell {
 </head>
 <body class="vk-login-body">
   <section class="vk-login-stage vk-login-stage--full">
-    <a class="vk-login-back-fixed" href="/tinglish-vk-realty">← Back to Platform</a>
+    <a class="vk-login-back-fixed" href="/platform">← Back to Platform</a>
     
     <div class="vk-login-split">
       <!-- Left Brand & Ambient Experience Pane -->
@@ -2515,8 +2515,8 @@ body.vk-login-page .vk-login-shell {
           <!-- 1. Password Sign-In Form -->
           <form id="login-form" class="vk-form vk-form--minimal">
             <div class="vk-field">
-              <label for="login-email">Email Address</label>
-              <input id="login-email" name="email" type="email" required autocomplete="username" placeholder="you@company.com">
+              <label for="login-email">Email or Username</label>
+              <input id="login-email" name="email" type="text" required autocomplete="username" placeholder="you@company.com or username">
             </div>
             <div class="vk-field">
               <label for="login-password">Password</label>
@@ -2542,6 +2542,12 @@ body.vk-login-page .vk-login-shell {
               >
             </div>
           </form>
+
+          <div id="google-signin-section" style="margin-top: 20px; text-align: center;">
+            <div class="vk-login-divider"><span>or continue with</span></div>
+            <div id="google-signin-button" style="display:flex;justify-content:center;min-height:40px;"></div>
+            <p id="google-signin-status" class="vk-error" style="margin-top:8px;"></p>
+          </div>
 
           <!-- 2. Email OTP Login Form -->
           <form id="otp-login-form" class="vk-form vk-form--minimal" hidden>
@@ -2628,7 +2634,8 @@ body.vk-login-page .vk-login-shell {
   <script>
 (function () {
   const AUTH_TOKEN_KEY = "voicely-auth-token";
-  const DASHBOARD = "/tinglish-vk-realty/dashboard";
+  const DASHBOARD = "/crm";
+  function targetDashboard(payload) { return payload && payload.is_superadmin ? "/admin" : DASHBOARD; }
 
   const loginForm = document.getElementById("login-form");
   const otpLoginForm = document.getElementById("otp-login-form");
@@ -2739,13 +2746,56 @@ body.vk-login-page .vk-login-shell {
       }
       const data = await res.json();
       setAuthToken(data.access_token);
-      window.location.replace(DASHBOARD);
+      window.location.replace(targetDashboard(data));
     } catch (err) {
       errorEl.textContent = err.message || "Login failed";
       submitBtn.disabled = false;
       submitBtn.textContent = prev;
     }
   });
+
+  async function setupGoogleSignIn() {
+    const section = document.getElementById("google-signin-section");
+    const button = document.getElementById("google-signin-button");
+    const status = document.getElementById("google-signin-status");
+    if (!section || !button) return;
+    try {
+      const configResponse = await fetch("/api/auth/google/config", { credentials: "same-origin" });
+      const config = await configResponse.json();
+      if (!config.configured || !config.client_id) {
+        status.textContent = "Google sign-in will appear after it is configured by your administrator.";
+        return;
+      }
+      await new Promise((resolve, reject) => {
+        if (window.google?.accounts?.id) return resolve();
+        const script = document.createElement("script");
+        script.src = "https://accounts.google.com/gsi/client";
+        script.async = true;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("Google sign-in could not load"));
+        document.head.appendChild(script);
+      });
+      window.google.accounts.id.initialize({
+        client_id: config.client_id,
+        callback: async (response) => {
+          status.textContent = "Signing in with Google…";
+          try {
+            const loginResponse = await fetch("/api/auth/google", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ credential: response.credential }) });
+            const data = await loginResponse.json().catch(() => ({}));
+            if (!loginResponse.ok) throw new Error(data.detail || "Google sign-in failed");
+            setAuthToken(data.access_token);
+            window.location.replace(targetDashboard(data));
+          } catch (err) {
+            status.textContent = err.message || "Google sign-in failed";
+          }
+        },
+      });
+      window.google.accounts.id.renderButton(button, { theme: "outline", size: "large", width: 320, text: "continue_with" });
+    } catch (err) {
+      status.textContent = err.message || "Google sign-in unavailable";
+    }
+  }
+  setupGoogleSignIn();
 
   // 2. Email OTP Sign-In Handlers
   const otpSendBtn = document.getElementById("otp-login-send-btn");

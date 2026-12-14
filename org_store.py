@@ -17,6 +17,7 @@ from secrets_manager import get_secret
 
 from org_portal import parse_org_metadata
 from tenancy import DEFAULT_ORG_ID
+from backend.supabase_store import sync_org_and_user
 
 logger = logging.getLogger("org_store")
 
@@ -212,6 +213,20 @@ def ensure_bootstrap() -> None:
                     (str(uuid.uuid4()), user["id"], DEFAULT_ORG_ID, now, now),
                 )
 
+    # Keep the local-compatible auth flow FK-safe for Supabase-backed SaaS data.
+    bootstrap_user = get_user_by_email(email)
+    bootstrap_org = get_organization(DEFAULT_ORG_ID)
+    if bootstrap_user and bootstrap_org:
+        sync_org_and_user(bootstrap_org, bootstrap_user, "owner")
+
+    # Backfill any local-compatible organizations created before Supabase mode
+    # was enabled, so existing sessions remain FK-safe after the cutover.
+    for local_org in list_organizations(include_all=True):
+        for member in list_org_members(local_org["id"]):
+            local_user = get_user_by_id(member["id"])
+            if local_user:
+                sync_org_and_user(local_org, local_user, member.get("role", "member"))
+
 
 def get_user_by_email(email: str) -> dict | None:
     init_db()
@@ -389,7 +404,11 @@ def create_organization(
                 """,
                 (str(uuid.uuid4()), member_user_id, org_id, membership_role, now, now),
             )
-    return get_organization(org_id) or {}
+    organization = get_organization(org_id) or {}
+    creator = get_user_by_id(created_by_user_id)
+    if organization and creator:
+        sync_org_and_user(organization, creator, membership_role)
+    return organization
 
 
 def create_org_workspace(
@@ -621,4 +640,6 @@ def register_user_with_org(
                 (str(uuid.uuid4()), user["id"], DEFAULT_ORG_ID, now, now),
             )
         org = get_organization(DEFAULT_ORG_ID) or {}
+    if org:
+        sync_org_and_user(org, user, "member" if not org_name else "owner")
     return user, org

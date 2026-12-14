@@ -4,6 +4,7 @@ Handles cryptographically secure OTP generation, database storage, rate-limiting
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import sqlite3
 import secrets
@@ -21,7 +22,12 @@ DB_PATH = os.path.join(DATA_DIR, "auth_otps.db")
 
 EXPIRY_SECONDS = 10 * 60  # 10 minutes
 RATE_LIMIT_SECONDS = 45   # Minimum 45 seconds between requests
+MAX_HOURLY_OTPS = 10
 MAX_ATTEMPTS = 5
+
+
+def _hash_otp(email: str, code: str) -> str:
+    return hashlib.sha256(f"{email.strip().lower()}:{code.strip()}".encode("utf-8")).hexdigest()
 
 
 def _get_conn() -> sqlite3.Connection:
@@ -70,8 +76,16 @@ def create_and_send_otp(email: str, purpose: str = "Password Reset") -> tuple[bo
             wait_seconds = int(RATE_LIMIT_SECONDS - (now - recent["created_at"]))
             return False, f"Please wait {wait_seconds} seconds before requesting another code."
 
-        # Generate 6-digit numeric OTP
+        hourly_count = conn.execute(
+            "SELECT COUNT(*) FROM auth_otps WHERE email = ? AND purpose = ? AND created_at > ?",
+            (email, purpose, now - 3600),
+        ).fetchone()[0]
+        if hourly_count >= MAX_HOURLY_OTPS:
+            return False, "Too many OTP requests in the last hour. Please wait and try again later."
+
+        # Generate 6-digit numeric OTP and store cryptographic digest only
         code = f"{secrets.randbelow(900000) + 100000}"
+        code_digest = _hash_otp(email, code)
         expires_at = now + EXPIRY_SECONDS
 
         # Invalidate any older unused codes for this email and purpose
@@ -82,7 +96,7 @@ def create_and_send_otp(email: str, purpose: str = "Password Reset") -> tuple[bo
 
         conn.execute(
             "INSERT INTO auth_otps (email, otp_code, purpose, expires_at, attempts, used, created_at) VALUES (?, ?, ?, ?, 0, 0, ?)",
-            (email, code, purpose, expires_at, now),
+            (email, code_digest, purpose, expires_at, now),
         )
 
     # Dispatch email
@@ -122,7 +136,10 @@ def verify_otp(email: str, code: str, purpose: str = "Password Reset", mark_used
 
         conn.execute("UPDATE auth_otps SET attempts = ? WHERE id = ?", (attempts, otp_id))
 
-        if secrets.compare_digest(code, row["otp_code"]):
+        stored = str(row["otp_code"] or "")
+        submitted_digest = _hash_otp(email, code)
+        matched = secrets.compare_digest(submitted_digest, stored) if len(stored) == 64 else secrets.compare_digest(code, stored)
+        if matched:
             if mark_used:
                 conn.execute("UPDATE auth_otps SET used = 1 WHERE id = ?", (otp_id,))
             return True, "Code verified successfully."

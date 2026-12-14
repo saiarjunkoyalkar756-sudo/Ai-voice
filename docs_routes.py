@@ -166,15 +166,15 @@ async def docs_index():
 
 @router.get("/docs/view")
 async def docs_view(file: str = ""):
-    """View individual markdown doc as HTML."""
+    """View individual markdown doc as HTML safely contained under DOCS_CONTENT."""
+    from backend.security import safe_subpath
+
     if not file or "/" not in file:
-        # Redirect to index
         return HTMLResponse(content=Path(REPO_ROOT / "docs_html" / "index.html").read_text(encoding="utf-8"))
 
     category, doc_slug = file.split("/", 1)
-    doc_path = REPO_ROOT / "docs-docus" / "content" / category / f"{doc_slug}.md"
-
-    if not doc_path.is_file():
+    doc_path = safe_subpath(DOCS_CONTENT, f"{category}/{doc_slug}.md")
+    if not doc_path or not doc_path.is_file():
         return HTMLResponse(content="<h1>❌ Document not found</h1>", status_code=404)
 
     content = doc_path.read_text(encoding="utf-8")

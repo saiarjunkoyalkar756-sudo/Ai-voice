@@ -119,6 +119,43 @@
     }
   });
 
+  async function setupGoogleSignIn() {
+    const button = document.getElementById("google-signin-button");
+    const status = document.getElementById("google-signin-status");
+    if (!button || !status) return;
+    try {
+      const cfg = await fetch("/api/auth/google/config", { credentials: "same-origin" }).then((r) => r.json());
+      if (!cfg.configured || !cfg.client_id) {
+        status.textContent = "Google sign-in will appear after administrator setup.";
+        return;
+      }
+      await new Promise((resolve, reject) => {
+        if (window.google?.accounts?.id) return resolve();
+        const script = document.createElement("script");
+        script.src = "https://accounts.google.com/gsi/client";
+        script.async = true;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("Google sign-in could not load"));
+        document.head.appendChild(script);
+      });
+      window.google.accounts.id.initialize({
+        client_id: cfg.client_id,
+        callback: async (response) => {
+          status.textContent = "Signing in with Google…";
+          const result = await fetch("/api/auth/google", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ credential: response.credential }) });
+          const data = await result.json().catch(() => ({}));
+          if (!result.ok) { status.textContent = data.detail || "Google sign-in failed"; return; }
+          setAuthToken(data.access_token);
+          window.location.replace(DASHBOARD);
+        },
+      });
+      window.google.accounts.id.renderButton(button, { theme: "outline", size: "large", width: 320, text: "continue_with" });
+    } catch (err) {
+      status.textContent = err.message || "Google sign-in unavailable";
+    }
+  }
+  setupGoogleSignIn();
+
   // 2. Email OTP Sign-In Handlers
   const otpSendBtn = document.getElementById("otp-login-send-btn");
   const otpEmailInput = document.getElementById("otp-login-email");

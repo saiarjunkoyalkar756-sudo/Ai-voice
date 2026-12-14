@@ -213,22 +213,22 @@
     if (!raw) return "Something went wrong. Please try again.";
     const lower = raw.toLowerCase();
     if (lower.includes("supabase") || lower.includes("service_role") || lower.includes("pgrst")) {
-      return "We couldn't load your data. Tap Update, or contact OUTPERO support if this continues.";
+      return "We couldn't load your data. Tap Update, or contact Voicely support if this continues.";
     }
     if (lower.includes("row-level security") || lower.includes("rls")) {
-      return "Your account doesn't have permission for this action. Contact OUTPERO support.";
+      return "Your account doesn't have permission for this action. Contact Voicely support.";
     }
     if (lower.includes("authentication required") || lower.includes("not authenticated")) {
       return "Please sign in again to continue.";
     }
     if (lower.includes("twirperror") || lower.includes("outbound_trunk") || lower.includes("sip trunk")) {
-      return "The call couldn't connect. OUTPERO will check the phone line setup.";
+      return "The call couldn't connect. Voicely will check the phone line setup.";
     }
     if (lower.includes("ssl") || lower.includes("certificate")) {
-      return "Secure connection issue. Try again in a moment or contact OUTPERO.";
+      return "Secure connection issue. Try again in a moment or contact Voicely.";
     }
     if (lower.includes("missing outbound_trunk")) {
-      return "Outbound calling isn't set up yet. Contact OUTPERO.";
+      return "Outbound calling isn't set up yet. Contact Voicely.";
     }
     return raw;
   }
@@ -295,13 +295,55 @@
     });
   }
 
+  async function renderLiveBilling(mount) {
+    if (!mount) return;
+    const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    try {
+      const [sumResp, catResp] = await Promise.all([
+        fetch("/api/v2/billing/summary", { credentials: "same-origin" }),
+        fetch("/api/v2/billing/plans", { credentials: "same-origin" }),
+      ]);
+      const sum = sumResp.ok ? await sumResp.json() : {};
+      const cat = catResp.ok ? await catResp.json() : {};
+      const plans = cat.plans || [];
+      const cur = sum.currency || "INR";
+      const sym = cur === "USD" ? "$" : "₹";
+      const currentCode = sum.plan?.code || sum.subscription?.plan_code || "starter";
+      mount.innerHTML = `
+        <div class="card" style="margin-bottom:20px;padding:18px 22px">
+          <strong>Current Plan:</strong> ${esc(sum.plan?.name || currentCode)}
+          · <strong>Status:</strong> ${esc(sum.subscription?.status || "active")}
+          · <strong>Wallet:</strong> ${sym}${esc(sum.wallet?.available_balance || "0.00")}
+          · <strong>Minutes Used:</strong> ${esc(sum.minutes_used ?? 0)} / ${esc(sum.included_minutes ?? 0)}
+          <a href="/crm" class="btn btn-secondary btn-sm" style="margin-left:12px">Open Full Billing Console →</a>
+        </div>
+        <div class="pricing-grid">
+          ${plans.map((p) => {
+            const amt = cur === "USD" ? p.monthly_price_usd : p.monthly_price_inr;
+            const over = cur === "USD" ? p.overage_per_min_usd : p.overage_per_min_inr;
+            return `
+              <div class="pricing-card ${p.code === "pro" ? "pricing-card-featured" : ""}">
+                <div class="pricing-card-inner">
+                  <p class="pricing-tier-label">${esc(p.name)}</p>
+                  <div class="pricing-price"><span class="pricing-currency">${sym}</span><span class="pricing-amount">${esc(amt)}</span></div>
+                  <p class="pricing-period">per month</p>
+                  <div class="pricing-includes"><span class="pricing-includes-value">${esc(p.included_minutes)}</span><span class="pricing-includes-label">minutes included</span></div>
+                  <p class="pricing-effective">Overage: <strong>${sym}${esc(over)}</strong> / min</p>
+                  <a href="/crm" class="pricing-btn ${p.code === currentCode ? "pricing-btn-outline" : "pricing-btn-filled"}" style="display:inline-flex;justify-content:center;align-items:center;text-decoration:none">
+                    ${p.code === currentCode ? "Current Plan" : "Manage in Billing →"}
+                  </a>
+                </div>
+              </div>`;
+          }).join("")}
+        </div>`;
+    } catch (e) {
+      mount.innerHTML = `<div class="card"><p class="muted">Unable to load billing summary. Open <a href="/crm">Client CRM Billing</a>.</p></div>`;
+    }
+  }
+
   function wireBillingCtas() {
-    document.querySelectorAll("#page-billing .pricing-btn").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.preventDefault();
-        window.showToast?.("Contact OUTPERO to upgrade your plan", "info");
-      });
-    });
+    const grid = document.getElementById("vk-live-billing-mount");
+    if (grid) renderLiveBilling(grid);
   }
 
   function patchNavigation() {
@@ -374,7 +416,7 @@
     el.className = "vk-data-help card";
     el.innerHTML = `
       <strong>Sign in to see your calls and leads</strong>
-      <p class="muted">Go to <a href="/tinglish-vk-realty#login">Sign in</a> — use the username and password from your OUTPERO onboarding email.</p>
+      <p class="muted">Go to <a href="/login">Sign in</a> — use your Voicely workspace email and password.</p>
     `;
     main.insertBefore(el, main.firstChild);
   }

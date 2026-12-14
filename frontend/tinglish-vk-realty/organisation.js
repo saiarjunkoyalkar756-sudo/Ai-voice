@@ -183,7 +183,7 @@ window.Organisation = (() => {
     grid.innerHTML = `
       <div class="org-feature-group-label">Everyday tabs</div>
       ${keys.filter((k) => !ADVANCED_TABS.has(k)).map(chip).join("")}
-      <div class="org-feature-group-label">Technical tabs — usually OUTPERO only</div>
+      <div class="org-feature-group-label">Technical tabs — usually Platform Admins only</div>
       ${keys.filter((k) => ADVANCED_TABS.has(k)).map(chip).join("")}`;
     grid.querySelectorAll('input[name="features"]').forEach((input) => {
       input.addEventListener("change", () => {

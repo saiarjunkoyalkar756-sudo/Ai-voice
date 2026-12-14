@@ -34,6 +34,7 @@ from auth import (
 )
 from org_store import ensure_bootstrap
 from tenancy import set_request_org
+from backend.tenancy import require_org_context, require_org_roles
 from utils import sanitize_caller_name, CALLER_NAME_PLACEHOLDERS
 
 logging.basicConfig(level=logging.INFO)
@@ -62,6 +63,9 @@ if os.path.isdir(FRONTEND_DIR):
     _next_static = os.path.join(FRONTEND_DIR, "_next", "static")
     if os.path.isdir(_next_static):
         app.mount("/_next/static", StaticFiles(directory=_next_static), name="voicely_next_static")
+        _next_media = os.path.join(_next_static, "media")
+        if os.path.isdir(_next_media):
+            app.mount("/media", StaticFiles(directory=_next_media), name="voicely_media")
 else:
     logger.error("frontend/ folder not found at %s — CSS, JS, and icons will not load", FRONTEND_DIR)
 
@@ -94,13 +98,13 @@ if os.path.isdir(FRONTEND_DIR) and not os.path.isfile(_lucide_vendor):
         _lucide_vendor,
     )
 
-ALLOWED_ORIGINS = os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8000,http://127.0.0.1:8000").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-API-Settings-Token"],
 )
 
 _PUBLIC_PATHS = {
@@ -109,7 +113,7 @@ _PUBLIC_PATHS = {
     "/favicon.ico",
     "/login",
     "/health",
-    "/metrics",
+    "/ready",
     "/pricing",
     "/platform",
     "/contact",
@@ -130,6 +134,8 @@ def _is_public_path(path: str) -> bool:
     if path in _PUBLIC_PATHS:
         return True
     if path.startswith("/api/auth/"):
+        return True
+    if path.startswith("/api/webhooks/"):
         return True
     if path.startswith(("/static/", "/_next/", "/brand/", "/lab/", "/audio/")):
         return True
@@ -198,14 +204,21 @@ async def bind_tenancy_context(request: Request, call_next):
 _LANDING_CSP_PATHS = {"/realestate", "/insurance", "/fintech"}
 _STRICT_CSP = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline'; "
-    "style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:;"
+    "script-src 'self' 'unsafe-inline' https://accounts.google.com https://checkout.razorpay.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; "
+    "img-src 'self' data: https://lh3.googleusercontent.com; "
+    "frame-src https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com; "
+    "connect-src 'self' https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com;"
+)
+_VK_CSP = _STRICT_CSP.replace(
+    "img-src 'self' data: https://lh3.googleusercontent.com;",
+    "img-src 'self' data: https://lh3.googleusercontent.com https://3.27.169.179.nip.io;",
 )
 _LANDING_CSP = (
     "default-src 'self'; "
     "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; "
     "font-src 'self' https://fonts.gstatic.com data:; "
     "img-src 'self' data: https://lh3.googleusercontent.com; "
     "connect-src 'self' https://cdn.tailwindcss.com;"
@@ -214,12 +227,33 @@ _LANDING_CSP = (
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
+    # CSRF origin guard for cookie-authenticated state-changing requests
+    if (
+        request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        and request.cookies.get(AUTH_COOKIE_NAME)
+        and not request.headers.get("Authorization")
+        and not request.url.path.startswith("/api/webhooks/")
+    ):
+        origin = (request.headers.get("Origin") or "").strip().rstrip("/")
+        if origin:
+            from urllib.parse import urlparse
+            parsed_origin = urlparse(origin)
+            req_host = (request.headers.get("Host") or "").split(":")[0].lower()
+            origin_host = (parsed_origin.hostname or "").lower()
+            if origin not in ALLOWED_ORIGINS and origin_host != req_host:
+                return JSONResponse({"detail": "CSRF origin check failed"}, status_code=403)
+
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    if request.url.path in _LANDING_CSP_PATHS:
+    response.headers["Permissions-Policy"] = "camera=(), geolocation=(), payment=(self), microphone=(self)"
+    if os.environ.get("ENVIRONMENT", "development").lower() == "production" or request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if request.url.path.startswith("/tinglish-vk-realty"):
+        response.headers["Content-Security-Policy"] = _VK_CSP
+    elif request.url.path in _LANDING_CSP_PATHS:
         response.headers["Content-Security-Policy"] = _LANDING_CSP
     else:
         response.headers["Content-Security-Policy"] = _STRICT_CSP
@@ -624,6 +658,41 @@ app.include_router(docs_router)
 app.include_router(whatsapp_router)
 app.include_router(whatsapp_chat_router)
 
+# ── Modular Multi-Tenant SaaS Routers (v2 + Platform Admin) ───────────────────
+from backend.auth import router as auth_v2_router
+from backend.organizations import router as admin_org_router
+from backend.leads import router as leads_v2_router
+from backend.crm import router as crm_v2_router
+from backend.agents import router as agents_v2_router
+from backend.calls import router as calls_v2_router
+from backend.analytics import router as analytics_v2_router
+from backend.knowledge import router as knowledge_v2_router
+from backend.telephony import router as telephony_v2_router, admin_router as admin_telephony_router
+from backend.integrations import router as integrations_v2_router
+from backend.webhooks import router as webhooks_v2_router
+from backend.campaigns import router as campaigns_v2_router
+from backend.billing import router as billing_v2_router, admin_router as admin_billing_router, webhooks_router as payment_webhooks_router
+
+for _saas_router in (
+    auth_v2_router,
+    admin_org_router,
+    leads_v2_router,
+    crm_v2_router,
+    agents_v2_router,
+    calls_v2_router,
+    analytics_v2_router,
+    knowledge_v2_router,
+    telephony_v2_router,
+    admin_telephony_router,
+    integrations_v2_router,
+    webhooks_v2_router,
+    campaigns_v2_router,
+    billing_v2_router,
+    admin_billing_router,
+    payment_webhooks_router,
+):
+    app.include_router(_saas_router)
+
 
 @app.on_event("startup")
 async def _bootstrap_tenancy():
@@ -662,9 +731,88 @@ async def login(request: Request):
 
 
 @app.post("/api/auth/logout")
-async def logout():
+async def logout(request: Request):
+    from backend.auth import session_manager
+    from auth import _token_from_request, decode_token_payload
+
+    token = _token_from_request(request, None)
+    if token:
+        try:
+            payload = decode_token_payload(token)
+            jti = str(payload.get("jti") or "")
+            if jti:
+                session_manager.revoke_jti(jti)
+        except Exception:
+            pass
     response = JSONResponse({"success": True})
     response.delete_cookie(key=AUTH_COOKIE_NAME, path="/")
+    return response
+
+
+@app.get("/api/auth/google/config")
+async def google_auth_config():
+    """Return only the public Google client ID needed by the browser button."""
+    return {"configured": bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip()), "client_id": os.environ.get("GOOGLE_CLIENT_ID", "").strip()}
+
+
+@app.post("/api/auth/google")
+async def google_auth(request: Request):
+    """Verify a Google Identity Services ID token, then issue a Voicely session."""
+    import secrets
+    import time
+    import httpx
+    from backend.security import auth_rate_limiter
+    from org_routes import _issue_token_for_user
+    from org_store import get_user_by_email, register_user_with_org
+
+    client_ip = request.client.host if request.client else "unknown"
+    auth_rate_limiter.check_or_raise(f"google:{client_ip}", limit=15, window_seconds=60)
+    client_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+    if not client_id:
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured")
+    body = await request.json()
+    credential = str(body.get("credential") or "").strip()
+    if not credential:
+        raise HTTPException(status_code=401, detail="Google credential required")
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            response = await client.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": credential})
+        if response.status_code != 200:
+            raise ValueError("Google credential rejected")
+        claims = response.json()
+        if claims.get("aud") != client_id or claims.get("iss") not in {"accounts.google.com", "https://accounts.google.com"}:
+            raise ValueError("Google credential audience or issuer mismatch")
+        if str(claims.get("email_verified")).lower() != "true":
+            raise ValueError("Google email is not verified")
+        exp = claims.get("exp")
+        if exp is not None and int(exp) < int(time.time()):
+            raise ValueError("Google credential has expired")
+        email = str(claims.get("email") or "").strip().lower()
+        if not email:
+            raise ValueError("Google account has no email")
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+    ensure_bootstrap()
+    user = get_user_by_email(email)
+    organization = None
+    if not user:
+        if os.environ.get("ENVIRONMENT", "development").lower() == "production" and os.environ.get("ALLOW_PUBLIC_REGISTRATION", "false").lower() not in {"1", "true", "yes"}:
+            raise HTTPException(status_code=403, detail="Google account is not provisioned. Contact your administrator.")
+        display_name = str(claims.get("name") or email.split("@", 1)[0])[:120]
+        user, organization = register_user_with_org(
+            email=email,
+            password=secrets.token_urlsafe(32),
+            display_name=display_name,
+            org_name=f"{display_name}'s Workspace",
+        )
+    token, org_id, role = _issue_token_for_user(user, None)
+    if organization is None:
+        from org_store import get_organization
+        organization = get_organization(org_id)
+    payload = {"access_token": token, "token_type": "bearer", "email": user["email"], "user_id": user["id"], "org_id": org_id, "role": role, "is_superadmin": user.get("is_superadmin", False), "organization": organization}
+    response = JSONResponse(payload)
+    response.set_cookie(key=AUTH_COOKIE_NAME, value=token, httponly=True, secure=os.environ.get("ENVIRONMENT", "development") == "production", samesite="lax", max_age=TOKEN_EXPIRE_HOURS * 3600, path="/")
     return response
 
 
@@ -681,7 +829,7 @@ async def api_get_config(user: str = Depends(require_auth)):
     return sanitize_config_for_client(read_config())
 
 @app.api_route("/api/config", methods=["POST"])
-async def api_post_config(request: Request, user: str = Depends(require_auth)):
+async def api_post_config(request: Request, _ctx=Depends(require_superadmin)):
     raw_data = await request.json()
     cleaned = {k: v for k, v in raw_data.items() if k not in API_SECRET_FIELDS}
     update = ConfigUpdate(**cleaned)
@@ -732,7 +880,7 @@ async def api_get_main_agent(user: str = Depends(require_auth)):
 
 
 @app.put("/api/main-agent")
-async def api_save_main_agent(body: MainAgentSaveRequest, user: str = Depends(require_auth)):
+async def api_save_main_agent(body: MainAgentSaveRequest, _ctx=Depends(require_superadmin)):
     from config_store import main_agent_payload, write_full_config
     from env_manager import delete_env_keys
     from system_control import get_agent_process_status
@@ -919,7 +1067,7 @@ async def api_list_lang_presets(user: str = Depends(require_auth)):
 async def api_update_lang_preset(
     preset_id: str,
     body: dict,
-    user: str = Depends(require_auth),
+    _ctx=Depends(require_superadmin),
 ):
     from lang_presets_store import update_preset
 
@@ -934,7 +1082,7 @@ async def api_update_lang_preset(
 async def api_activate_lang_preset(
     preset_id: str,
     body: dict | None = None,
-    user: str = Depends(require_auth),
+    _ctx=Depends(require_superadmin),
 ):
     from lang_presets_store import activate_preset
 
@@ -1183,7 +1331,7 @@ async def api_list_agents(
 
 
 @app.post("/api/agents/create-from-description")
-async def api_create_agent_from_description(request: Request, user: str = Depends(require_auth)):
+async def api_create_agent_from_description(request: Request, ctx=Depends(require_org_roles({"owner", "admin"}))):
     """Generate full agent config from natural language + use cases, then persist."""
     _apply_supabase_env_safe()
     import agents_db
@@ -1197,6 +1345,12 @@ async def api_create_agent_from_description(request: Request, user: str = Depend
             payload.description,
             payload.use_cases,
         )
+        if payload.language:
+            create_payload.agent.languages = [payload.language]
+        if payload.tts_provider:
+            create_payload.agent.tts_provider = payload.tts_provider
+        if payload.tts_voice_id:
+            create_payload.agent.tts_voice_id = payload.tts_voice_id
         config = await agents_db.create_agent(create_payload)
         data = config.model_dump(mode="json")
         data["merged_system_prompt"] = config.merged_system_prompt()
@@ -1214,7 +1368,7 @@ async def api_create_agent_from_description(request: Request, user: str = Depend
 
 
 @app.post("/api/agents")
-async def api_create_agent(request: Request, user: str = Depends(require_auth)):
+async def api_create_agent(request: Request, ctx=Depends(require_org_roles({"owner", "admin"}))):
     _apply_supabase_env_safe()
     import agents_db
     from agent_models import AgentCreateFull
@@ -1237,7 +1391,7 @@ async def api_create_agent(request: Request, user: str = Depends(require_auth)):
 
 
 @app.get("/api/agents/{agent_id}")
-async def api_get_agent(agent_id: UUID, user: str = Depends(require_auth)):
+async def api_get_agent(agent_id: UUID, ctx=Depends(require_org_context)):
     _apply_supabase_env_safe()
     import agents_db
 
@@ -1253,13 +1407,13 @@ async def api_get_agent(agent_id: UUID, user: str = Depends(require_auth)):
 
 
 @app.get("/api/agents/{agent_id}/config")
-async def api_get_agent_config(agent_id: UUID, user: str = Depends(require_auth)):
+async def api_get_agent_config(agent_id: UUID, ctx=Depends(require_org_context)):
     """Full merged config for dashboard and LiveKit worker."""
-    return await api_get_agent(agent_id, user)
+    return await api_get_agent(agent_id, ctx)
 
 
 @app.put("/api/agents/{agent_id}")
-async def api_update_agent(agent_id: UUID, request: Request, user: str = Depends(require_auth)):
+async def api_update_agent(agent_id: UUID, request: Request, ctx=Depends(require_org_roles({"owner", "admin"}))):
     _apply_supabase_env_safe()
     import agents_db
     from agent_models import AgentUpdate
@@ -1357,7 +1511,7 @@ async def api_activate_agent(agent_id: UUID, ctx=Depends(require_superadmin)):  
 
 
 @app.delete("/api/agents/{agent_id}")
-async def api_delete_agent(agent_id: UUID, user: str = Depends(require_auth)):
+async def api_delete_agent(agent_id: UUID, ctx=Depends(require_org_roles({"owner", "admin"}))):
     _apply_supabase_env_safe()
     import agents_db
     from env_manager import update_env_keys
@@ -1403,7 +1557,7 @@ async def api_delete_agent(agent_id: UUID, user: str = Depends(require_auth)):
 @app.get("/api/agents/{agent_id}/calls")
 async def api_get_agent_calls(
     agent_id: UUID,
-    user: str = Depends(require_auth),
+    ctx=Depends(require_org_context),
     limit: int = Query(default=50, ge=1, le=200),
 ):
     _apply_supabase_env_safe()
@@ -1428,7 +1582,7 @@ async def api_get_agent_calls(
 
 
 @app.get("/api/agents/{agent_id}/stats")
-async def api_get_agent_stats(agent_id: UUID, user: str = Depends(require_auth)):
+async def api_get_agent_stats(agent_id: UUID, ctx=Depends(require_org_context)):
     _apply_supabase_env_safe()
     import agents_db
 
@@ -1440,7 +1594,7 @@ async def api_get_agent_stats(agent_id: UUID, user: str = Depends(require_auth))
 
 
 @app.put("/api/agents/{agent_id}/conversational-flow")
-async def api_update_conversational_flow(agent_id: UUID, request: Request, user: str = Depends(require_auth)):
+async def api_update_conversational_flow(agent_id: UUID, request: Request, ctx=Depends(require_org_roles({"owner", "admin"}))):
     _apply_supabase_env_safe()
     import agents_db
     from agent_models import ConversationalFlowUpdate
@@ -1461,7 +1615,7 @@ async def api_update_conversational_flow(agent_id: UUID, request: Request, user:
 
 
 @app.put("/api/agents/{agent_id}/call-configuration")
-async def api_update_call_configuration(agent_id: UUID, request: Request, user: str = Depends(require_auth)):
+async def api_update_call_configuration(agent_id: UUID, request: Request, ctx=Depends(require_org_roles({"owner", "admin"}))):
     _apply_supabase_env_safe()
     import agents_db
     from agent_models import CallConfigurationUpdate
@@ -1482,7 +1636,7 @@ async def api_update_call_configuration(agent_id: UUID, request: Request, user: 
 
 
 @app.put("/api/agents/{agent_id}/post-call-actions")
-async def api_update_post_call_actions(agent_id: UUID, request: Request, user: str = Depends(require_auth)):
+async def api_update_post_call_actions(agent_id: UUID, request: Request, ctx=Depends(require_org_roles({"owner", "admin"}))):
     _apply_supabase_env_safe()
     import agents_db
     from agent_models import PostCallActionUpdate
@@ -1505,7 +1659,7 @@ async def api_update_post_call_actions(agent_id: UUID, request: Request, user: s
 @app.get("/api/agents/{agent_id}/versions")
 async def api_list_agent_versions(
     agent_id: UUID,
-    user: str = Depends(require_auth),
+    ctx=Depends(require_org_context),
     limit: int = Query(default=30, ge=1, le=100),
 ):
     _apply_supabase_env_safe()
@@ -1524,7 +1678,7 @@ async def api_list_agent_versions(
 
 
 @app.get("/api/agents/{agent_id}/versions/{version_id}")
-async def api_get_agent_version(agent_id: UUID, version_id: str, user: str = Depends(require_auth)):
+async def api_get_agent_version(agent_id: UUID, version_id: str, ctx=Depends(require_org_context)):
     _apply_supabase_env_safe()
     import agents_db
     import agent_version_store
@@ -1543,7 +1697,7 @@ async def api_get_agent_version(agent_id: UUID, version_id: str, user: str = Dep
 
 
 @app.post("/api/agents/{agent_id}/ai-edit")
-async def api_agent_ai_edit(agent_id: UUID, request: Request, user: str = Depends(require_auth)):
+async def api_agent_ai_edit(agent_id: UUID, request: Request, ctx=Depends(require_org_roles({"owner", "admin"}))):
     """Apply natural-language edits to the full agent configuration with version history."""
     _apply_supabase_env_safe()
     import agents_db
@@ -1578,7 +1732,7 @@ async def api_agent_ai_edit(agent_id: UUID, request: Request, user: str = Depend
             source="pre_ai_edit",
             prompt=payload.prompt,
             summary="Snapshot before AI edit",
-            edited_by=user,
+            edited_by=ctx.email,
         )
 
         config = await agents_db.apply_agent_patch(agent_id, updates)
@@ -1591,7 +1745,7 @@ async def api_agent_ai_edit(agent_id: UUID, request: Request, user: str = Depend
             source="ai_edit",
             prompt=payload.prompt,
             summary=patch.summary or "AI configuration update",
-            edited_by=user,
+            edited_by=ctx.email,
         )
 
         restart_result = None
@@ -1623,7 +1777,7 @@ async def api_agent_ai_edit(agent_id: UUID, request: Request, user: str = Depend
 
 
 @app.post("/api/agents/{agent_id}/versions/{version_id}/restore")
-async def api_restore_agent_version(agent_id: UUID, version_id: str, request: Request, user: str = Depends(require_auth)):
+async def api_restore_agent_version(agent_id: UUID, version_id: str, request: Request, ctx=Depends(require_org_roles({"owner", "admin"}))):
     """Restore a prior configuration snapshot."""
     _apply_supabase_env_safe()
     import agents_db
@@ -1648,7 +1802,7 @@ async def api_restore_agent_version(agent_id: UUID, version_id: str, request: Re
             current,
             source="pre_restore",
             summary=f"Snapshot before restore to {version_id}",
-            edited_by=user,
+            edited_by=ctx.email,
         )
 
         updates: dict[str, Any] = {}
@@ -1689,7 +1843,7 @@ async def api_restore_agent_version(agent_id: UUID, version_id: str, request: Re
             restored_payload,
             source="restore",
             summary=f"Restored version {version_id}",
-            edited_by=user,
+            edited_by=ctx.email,
         )
 
         restart_result = None
@@ -1847,22 +2001,24 @@ async def api_export_calls_csv(
             "Transferred",
             "Summary",
         ])
+        from backend.security import sanitize_csv_cell
+
         for row in rows:
             enriched = _enrich_call_log_row(row, sb, agent_names, sign_recording=False)
             if not enriched:
                 continue
             writer.writerow([
-                enriched.get("id", ""),
-                enriched.get("created_at", ""),
-                enriched.get("agent_name", ""),
-                enriched.get("from_number") or enriched.get("phone_number", ""),
-                enriched.get("to_number", ""),
-                enriched.get("duration_seconds") or 0,
-                enriched.get("call_direction", ""),
-                enriched.get("call_status", ""),
-                enriched.get("ended_by", ""),
+                sanitize_csv_cell(enriched.get("id", "")),
+                sanitize_csv_cell(enriched.get("created_at", "")),
+                sanitize_csv_cell(enriched.get("agent_name", "")),
+                sanitize_csv_cell(enriched.get("from_number") or enriched.get("phone_number", "")),
+                sanitize_csv_cell(enriched.get("to_number", "")),
+                sanitize_csv_cell(enriched.get("duration_seconds") or 0),
+                sanitize_csv_cell(enriched.get("call_direction", "")),
+                sanitize_csv_cell(enriched.get("call_status", "")),
+                sanitize_csv_cell(enriched.get("ended_by", "")),
                 "yes" if enriched.get("call_transferred") else "no",
-                enriched.get("call_summary") or enriched.get("summary", ""),
+                sanitize_csv_cell(enriched.get("call_summary") or enriched.get("summary", "")),
             ])
 
         filename = f"call_logs_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.csv"
@@ -2133,7 +2289,7 @@ async def _fetch_all_bookings_payload() -> list:
 
 
 @app.get("/api/bookings")
-async def api_get_bookings():
+async def api_get_bookings(ctx=Depends(require_org_context)):
     read_config()
     _apply_supabase_env_safe()
     try:
@@ -2571,7 +2727,7 @@ async def api_get_contacts(user: str = Depends(require_auth)):
 
 
 @app.get("/api/analytics")
-async def api_get_analytics():
+async def api_get_analytics(ctx=Depends(require_org_context)):
     """Analytics endpoint for SPA charts and KPI cards."""
     _apply_supabase_env_safe()
     import db
@@ -2591,7 +2747,7 @@ DEMO_PAGE_HTML = """<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" type="image/png" href="/static/favicon.png">
   <link rel="apple-touch-icon" href="/static/favicon.png">
-  <title>AI Voice Demo — RapidX AI</title>
+  <title>AI Voice Demo — Voicely</title>
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
     body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;background:#f3f1ee;color:#1c1917;display:flex;align-items:center;justify-content:center;min-height:100vh;flex-direction:column;gap:24px;padding:24px}
@@ -2615,7 +2771,7 @@ DEMO_PAGE_HTML = """<!DOCTYPE html>
   <div class="card">
     <div class="avatar">🎙</div>
     <h1>Talk to Aryan</h1>
-    <div class="sub">AI-powered multilingual consultant · RapidX AI</div>
+    <div class="sub">AI-powered multilingual consultant · Voicely</div>
     <button class="btn btn-start" id="startBtn" onclick="startCall()">📞 Start Demo Call</button>
     <button class="btn btn-end" id="endBtn" onclick="endCall()">📵 End Call</button>
     <div id="status">Click to start a live voice demo</div>
@@ -2687,17 +2843,64 @@ def _build_dispatch_metadata(phone: str, agent_id: str | None = None, **extra) -
     return json.dumps(meta)
 
 
+async def _resolve_call_agent_id(requested_agent_id: str | None, ctx) -> str | None:
+    """Resolve a call agent and prevent cross-organization agent dispatch."""
+    import agents_db
+
+    requested = (requested_agent_id or "").strip()
+    if requested:
+        row = await agents_db.get_agent_row(requested)
+        if not row:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        if not ctx.is_superadmin and str(row.get("org_id") or "") != str(ctx.org_id or ""):
+            raise HTTPException(status_code=403, detail="Agent does not belong to this organization")
+        return requested
+    if ctx.is_superadmin:
+        return (os.environ.get("DEFAULT_AGENT_ID") or "").strip() or None
+    rows = await agents_db.list_agents(is_active=True, limit=1)
+    if not rows:
+        raise HTTPException(status_code=400, detail="Create an active voice agent before placing calls")
+    return str(rows[0].get("id") or "")
+
+
 @app.post("/api/call/single")
-async def api_call_single(request: Request, user: str = Depends(require_auth)):
-    """Dispatch a single outbound call via LiveKit."""
+async def api_call_single(request: Request, ctx=Depends(require_org_roles({"owner", "admin", "member"}))):
+    """Dispatch a single outbound call via LiveKit after billing reservation."""
+    import uuid
+    from backend.billing import BillingError, billing_store
+    from backend.campaigns import campaign_engine_store
+
     data = await request.json()
+    org_id = str(ctx.org_id or "")
+    from backend.governance import governance_store
+
+    blocked, block_reason = governance_store.is_outbound_blocked(org_id)
+    if blocked:
+        raise HTTPException(status_code=403, detail=block_reason)
     phone = normalize_phone_number((data.get("phone") or "").strip())
-    agent_id = (data.get("agent_id") or "").strip() or None
+    agent_id = await _resolve_call_agent_id(data.get("agent_id"), ctx)
     if not is_valid_phone_number(phone):
         return {
             "status": "error",
             "message": "Invalid phone number. For India use +91XXXXXXXXXX, 91XXXXXXXXXX, or XXXXXXXXXX (10 digits).",
         }
+    if campaign_engine_store.is_dnc(org_id, phone):
+        raise HTTPException(status_code=403, detail=f"Number {phone} is on the Do-Not-Call list")
+
+    call_id = str(data.get("call_id") or f"call_{uuid.uuid4().hex[:12]}")
+    idem_key = request.headers.get("Idempotency-Key") or data.get("idempotency_key") or f"single_{call_id}"
+    try:
+        res_info = billing_store.reserve_call_funds(
+            org_id,
+            call_id=call_id,
+            agent_id=agent_id,
+            provider="livekit_sip",
+            idempotency_key=idem_key,
+            created_by=ctx.email,
+        )
+    except BillingError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
     config = read_config()
     try:
         import random
@@ -2717,14 +2920,17 @@ async def api_call_single(request: Request, user: str = Depends(require_auth)):
         logger.info(f"Outbound call dispatched to {phone}: {dispatch.id}")
         return {
             "status": "ok",
+            "call_id": call_id,
             "dispatch_id": dispatch.id,
             "room": room_name,
             "phone": phone,
             "agent_id": agent_id or os.environ.get("DEFAULT_AGENT_ID"),
+            "reservation": res_info.get("reservation"),
         }
     except Exception as e:
+        billing_store.release_call_reservation(org_id, call_id, reason=f"dispatch_failed: {e}", created_by=ctx.email)
         logger.error(f"Call dispatch error: {e}")
-        return {"status": "error", "message": str(e)}
+        return {"status": "error", "message": str(e), "call_id": call_id, "reservation_released": True}
 
 def _in_call_window(window_start: str, window_end: str, timezone_name: str) -> tuple[bool, str]:
     """Return whether current local time is inside HH:MM window."""
@@ -2758,14 +2964,14 @@ def _in_call_window(window_start: str, window_end: str, timezone_name: str) -> t
 
 
 @app.post("/api/call/bulk")
-async def api_call_bulk(request: Request, user: str = Depends(require_auth)):
+async def api_call_bulk(request: Request, ctx=Depends(require_org_context)):
     """Dispatch outbound calls to multiple numbers (one per line)."""
     import random
     import uuid
     from livekit import api as lkapi
 
     data = await request.json()
-    bulk_agent_id = (data.get("agent_id") or "").strip() or None
+    bulk_agent_id = await _resolve_call_agent_id(data.get("agent_id"), ctx)
     campaign_name = (data.get("campaign_name") or "").strip()
     campaign_id = str(data.get("campaign_id") or uuid.uuid4())
     delay_seconds = max(0, min(int(data.get("delay_seconds") or 0), 120))
@@ -2835,6 +3041,16 @@ async def api_call_bulk(request: Request, user: str = Depends(require_auth)):
                 "campaign_id": campaign_id,
             }
 
+    from backend.billing import BillingError, billing_store
+    from backend.campaigns import campaign_engine_store
+    from backend.governance import governance_store
+
+    org_id = str(ctx.org_id or "")
+    blocked, block_reason = governance_store.is_outbound_blocked(org_id)
+    if blocked:
+        raise HTTPException(status_code=403, detail=block_reason)
+
+    stopped_reason = None
     for idx, phone in enumerate(numbers):
         if idx > 0 and delay_seconds:
             await asyncio.sleep(delay_seconds)
@@ -2848,10 +3064,30 @@ async def api_call_bulk(request: Request, user: str = Depends(require_auth)):
                 }
             )
             continue
+        if campaign_engine_store.is_dnc(org_id, phone):
+            results.append({"phone": phone, "status": "dnc_skipped", "message": "On Do-Not-Call list"})
+            continue
+        call_id = f"bulk_{campaign_id[:8]}_{idx}_{uuid.uuid4().hex[:6]}"
         try:
-            results.append(await _dispatch_phone(phone))
+            billing_store.reserve_call_funds(
+                org_id,
+                call_id=call_id,
+                campaign_id=campaign_id,
+                agent_id=bulk_agent_id,
+                provider="livekit_sip",
+                created_by=ctx.email,
+            )
+        except BillingError as exc:
+            stopped_reason = str(exc)
+            results.append({"phone": phone, "status": "stopped_billing", "message": stopped_reason})
+            break
+        try:
+            res_item = await _dispatch_phone(phone)
+            res_item["call_id"] = call_id
+            results.append(res_item)
         except Exception as e:
-            results.append({"phone": phone, "status": "error", "message": str(e)})
+            billing_store.release_call_reservation(org_id, call_id, reason=str(e), created_by=ctx.email)
+            results.append({"phone": phone, "status": "error", "message": str(e), "call_id": call_id})
 
     await lk_shared.aclose()
     ok = sum(1 for r in results if r.get("status") == "ok")
@@ -3007,13 +3243,22 @@ try:
     )
 
     @app.get("/metrics", include_in_schema=False)
-    def metrics():
-        """Prometheus metrics scrape endpoint."""
+    def metrics(_ctx=Depends(require_superadmin)):
+        """Prometheus metrics scrape endpoint (superadmin only)."""
         return _Resp(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     @app.post("/internal/record-call", include_in_schema=False)
     async def record_call_metric(request: Request):
         """Called by agent.py at shutdown to update Prometheus counters."""
+        import hmac
+
+        expected = os.environ.get("INTERNAL_METRICS_SECRET", "").strip()
+        if expected:
+            provided = request.headers.get("X-Internal-Secret", "")
+            if not hmac.compare_digest(provided, expected):
+                raise HTTPException(status_code=403, detail="Forbidden")
+        elif request.client and request.client.host not in {"127.0.0.1", "::1", "localhost"}:
+            raise HTTPException(status_code=403, detail="Internal endpoint")
         data = await request.json()
         _voice_calls_total.inc()
         if data.get("booked"):
@@ -3054,7 +3299,33 @@ def health_active_calls():
 
 @app.get("/health")
 def health_check():
-    """Health check endpoint for Coolify monitoring (#22)."""
+    """Minimal liveness probe for Docker/Caddy monitoring (no internal paths or config)."""
+    required_env = (
+        "SUPABASE_URL",
+        "SUPABASE_KEY",
+        "LIVEKIT_URL",
+        "LIVEKIT_API_KEY",
+        "LIVEKIT_API_SECRET",
+    )
+    missing_env = [key for key in required_env if not os.environ.get(key, "").strip()]
+    setup_ok = not missing_env and os.path.isdir(FRONTEND_DIR)
+    return {"status": "ok" if setup_ok else "degraded"}
+
+
+@app.get("/ready")
+def readiness_check():
+    """Readiness probe verifying storage & frontend bundle presence."""
+    from backend.billing.pg_sync import pg_dsn
+
+    db_ready = bool(os.environ.get("DATABASE_URL", "").strip()) or bool(os.environ.get("SUPABASE_URL", "").strip())
+    frontend_ready = os.path.isdir(FRONTEND_DIR)
+    status_val = "ready" if (db_ready and frontend_ready) else "not_ready"
+    return {"status": status_val, "postgres_configured": bool(pg_dsn()), "frontend_ready": frontend_ready}
+
+
+@app.get("/api/system/health-details")
+def health_check_details(_ctx=Depends(require_superadmin)):
+    """Detailed internal health diagnostics (superadmin only)."""
     env_path = os.path.join(BASE_DIR, ".env")
     required_env = (
         "SUPABASE_URL",
@@ -3119,7 +3390,37 @@ def _serve_spa_html(filename: str) -> HTMLResponse | None:
     spa_path = os.path.join(FRONTEND_DIR, filename)
     if os.path.exists(spa_path):
         with open(spa_path, "r", encoding="utf-8") as f:
-            return HTMLResponse(content=f.read())
+            content = f.read()
+        fallback_font = "/_next/static/media/caa3a2e1cccd8315-s.p.0wgildi0cnwt9.woff2"
+        for missing_font in (
+            "7178b3e590c64307-s.21jp631_3pja2.woff2",
+            "8b8596bd16cf8eee-s.0o9b2vmiv77jv.woff2",
+            "89b349c86e2966c0-s.0ri81no2psjj7.woff2",
+        ):
+            content = content.replace(f"/_next/static/media/{missing_font}", fallback_font)
+            content = content.replace(f"/media/{missing_font}", fallback_font)
+        for missing_icon in ("/favicon.png", "/favicon-16x16.png", "/favicon-32x32.png", "/brand/icon-192.png", "/brand/icon-512.png"):
+            content = re.sub(rf"(?<!/static){re.escape(missing_icon)}", "/static/favicon.png", content)
+        content = content.replace("hello@api-maruthi.pikachuhosting.online", "hello@voicely.in")
+        # Static Next exports served by FastAPI omit Next RSC runtime bundles cleanly so
+        # browser loads never hit missing Flight endpoints or React hydration error #418.
+        content = re.sub(r'<script[^>]+src="/_next/static/chunks/[^" ]+"[^>]*></script>', "", content)
+        if filename == "index.html":
+            content = content.replace(
+                "</body>",
+                """<script>
+window.addEventListener('load', function () {
+  const demo = document.querySelector('[aria-label="Play demo call"]');
+  if (!demo) return;
+  demo.addEventListener('click', function () {
+    const active = demo.getAttribute('aria-label') === 'Stop demo call';
+    demo.setAttribute('aria-label', active ? 'Play demo call' : 'Stop demo call');
+    demo.dataset.playing = active ? 'false' : 'true';
+  });
+});
+</script></body>""",
+            )
+        return HTMLResponse(content=content)
     return None
 
 
@@ -3135,11 +3436,13 @@ async def get_homepage():
 @app.get("/_next/image")
 async def serve_next_image(url: str = Query(...)):
     import urllib.parse
-    clean_path = urllib.parse.unquote(url).lstrip("/")
-    local_file = os.path.join(FRONTEND_DIR, clean_path)
-    if os.path.isfile(local_file):
-        media_type = "image/png" if local_file.endswith(".png") else "image/jpeg"
-        return FileResponse(local_file, media_type=media_type)
+    from backend.security import safe_subpath
+
+    clean_path = urllib.parse.unquote(url).lstrip("/\\")
+    resolved = safe_subpath(FRONTEND_DIR, clean_path)
+    if resolved and resolved.is_file():
+        media_type = "image/png" if resolved.name.endswith(".png") else "image/jpeg"
+        return FileResponse(str(resolved), media_type=media_type)
     return Response(status_code=404)
 
 
@@ -3165,6 +3468,87 @@ async def get_contact_page():
     if served is not None:
         return served
     return RedirectResponse(url="/", status_code=302)
+
+
+_MARKETING_PAGES = {
+    "languages": ("Languages", "Voicely speaks with customers in the language they use every day.", "Explore multilingual voice agents, localized prompts, and regional call experiences."),
+    "solutions": ("Solutions", "AI phone workflows for every customer-facing team.", "Automate lead qualification, collections, appointments, support, and follow-ups."),
+    "security": ("Security", "Enterprise controls for voice, CRM, and customer data.", "Organization isolation, role-based access, encrypted integrations, and operational monitoring."),
+    "customers": ("Customer stories", "See how teams use Voicely to handle more conversations.", "Connect voice agents to your existing CRM and measure outcomes from the first call."),
+    "about": ("About Voicely", "Voice intelligence built for Indian businesses.", "Voicely combines multilingual conversations, automation, and CRM workflows in one platform."),
+    "careers": ("Careers", "Build the future of customer conversations.", "Join a team working on practical voice AI for fast-moving businesses."),
+    "blog": ("Voicely blog", "Ideas for better customer conversations.", "Read practical guidance on voice automation, CRM operations, and responsible AI."),
+    "privacy": ("Privacy", "Your customer data stays under your organization’s control.", "We use tenant isolation, access controls, and secure integration handling to protect platform data."),
+    "terms": ("Terms", "Simple terms for using the Voicely platform.", "Platform access, acceptable use, billing, integrations, and service responsibilities."),
+}
+
+
+def _marketing_page(slug: str, sub_slug: str | None = None) -> HTMLResponse:
+    title, heading, description = _MARKETING_PAGES.get(slug, (slug.replace("-", " ").title(), "Voicely AI platform", "Explore the Voicely AI voice platform."))
+    if sub_slug:
+        label = sub_slug.replace("-", " ").title()
+        title = f"{label} · {title}"
+        heading = f"{label} voice workflows"
+        description = f"Explore Voicely workflows for {label.lower()}, connected to your CRM and team operations."
+    safe_title = html_escape(title)
+    safe_heading = html_escape(heading)
+    safe_description = html_escape(description)
+    return HTMLResponse(f"""<!doctype html>
+<html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{safe_title} — Voicely</title><meta name="description" content="{safe_description}">
+<link rel="icon" href="/static/favicon.png"><link rel="stylesheet" href="/static/styles.css?v=20260701"><link rel="stylesheet" href="/static/vercel-ui.css?v=20260730">
+</head><body class="vui"><main style="max-width:960px;margin:0 auto;padding:72px 24px">
+<nav style="display:flex;justify-content:space-between;align-items:center;margin-bottom:80px"><a href="/" aria-label="Voicely home">Voicely</a><a href="/contact">Book a demo</a></nav>
+<p style="text-transform:uppercase;letter-spacing:.16em;font-size:12px;color:#667085">Voicely AI</p>
+<h1 style="font-size:clamp(36px,6vw,72px);line-height:1.05;max-width:760px">{safe_heading}</h1>
+<p style="font-size:20px;line-height:1.6;max-width:680px;color:#667085">{safe_description}</p>
+<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:32px"><a class="btn btn-primary" href="/contact">Book a demo</a><a class="btn btn-secondary" href="/platform">Explore the platform</a></div>
+<section style="margin-top:96px;padding:28px;border:1px solid #e5e7eb;border-radius:20px"><h2>{safe_title}</h2><p style="color:#667085">This page is connected to the same Voicely platform, organization security model, and CRM workflows used by your dashboard.</p></section>
+</main></body></html>""")
+
+
+@app.get("/languages", response_class=HTMLResponse)
+@app.get("/solutions", response_class=HTMLResponse)
+@app.get("/security", response_class=HTMLResponse)
+@app.get("/customers", response_class=HTMLResponse)
+@app.get("/about", response_class=HTMLResponse)
+@app.get("/careers", response_class=HTMLResponse)
+@app.get("/blog", response_class=HTMLResponse)
+@app.get("/privacy", response_class=HTMLResponse)
+@app.get("/terms", response_class=HTMLResponse)
+async def get_marketing_page(request: Request):
+    marketing_slug = request.url.path.strip("/")
+    return _marketing_page(marketing_slug)
+
+
+@app.get("/languages/{sub_slug}", response_class=HTMLResponse)
+async def get_language_page(sub_slug: str):
+    return _marketing_page("languages", sub_slug)
+
+
+@app.get("/solutions/{sub_slug}", response_class=HTMLResponse)
+async def get_solution_page(sub_slug: str):
+    return _marketing_page("solutions", sub_slug)
+
+
+@app.get("/admin", response_class=HTMLResponse)
+async def get_admin_console(request: Request):
+    if is_auth_enabled() and not _has_valid_session(request):
+        return RedirectResponse(url="/login", status_code=302)
+    served = _serve_spa_html("admin/index.html")
+    if served is not None:
+        return served
+    raise HTTPException(status_code=404, detail="Admin UI not found")
+
+
+@app.get("/crm", response_class=HTMLResponse)
+async def get_client_crm(request: Request):
+    if is_auth_enabled() and not _has_valid_session(request):
+        return RedirectResponse(url="/login", status_code=302)
+    served = _serve_spa_html("client-crm/index.html")
+    if served is not None:
+        return served
+    raise HTTPException(status_code=404, detail="Client CRM UI not found")
 
 
 @app.get("/dashboard", response_class=HTMLResponse)
@@ -3392,7 +3776,7 @@ async def get_dashboard(request: Request):
     </div>
     <div>
       <div class="brand-text">Voice Agent</div>
-      <div class="brand-sub">RapidX AI</div>
+      <div class="brand-sub">Voicely AI</div>
     </div>
   </div>
   <div class="sidebar-nav">
@@ -3476,7 +3860,7 @@ async def get_dashboard(request: Request):
       <div class="section-title">Opening Greeting</div>
       <div class="form-group">
         <label>First Line (What the agent says when a call connects)</label>
-        <input type="text" id="first_line" value="{html_escape(str(config.get('first_line', '')))}" placeholder="Namaste! This is Aryan from RapidX AI...">
+        <input type="text" id="first_line" value="{html_escape(str(config.get('first_line', '')))}" placeholder="Namaste! This is your Voicely assistant...">
         <div class="hint">This is the very first thing the agent says. Keep it concise and warm.</div>
       </div>
     </div>

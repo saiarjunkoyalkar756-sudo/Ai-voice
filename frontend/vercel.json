@@ -1,0 +1,97 @@
+{
+  "cleanUrls": true,
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://3.27.169.179.nip.io/api/:path*"
+    },
+    {
+      "source": "/_next/image",
+      "destination": "https://3.27.169.179.nip.io/_next/image"
+    },
+    {
+      "source": "/static/:path*",
+      "destination": "/:path*"
+    },
+    {
+      "source": "/media/:path*",
+      "destination": "/_next/static/media/:path*"
+    },
+    {
+      "source": "/login",
+      "destination": "/login.html"
+    },
+    {
+      "source": "/admin",
+      "destination": "/admin/index.html"
+    },
+    {
+      "source": "/crm",
+      "destination": "/client-crm/index.html"
+    },
+    {
+      "source": "/dashboard",
+      "destination": "https://3.27.169.179.nip.io/dashboard"
+    },
+    {
+      "source": "/pricing",
+      "destination": "/pricing.html"
+    },
+    {
+      "source": "/platform",
+      "destination": "/platform.html"
+    },
+    {
+      "source": "/contact",
+      "destination": "/contact.html"
+    },
+    {
+      "source": "/demo",
+      "destination": "/demo.html"
+    },
+    {
+      "source": "/whatsapp/chat/:number_id",
+      "destination": "https://3.27.169.179.nip.io/whatsapp/chat/:number_id"
+    },
+    {
+      "source": "/tinglish-vk-realty",
+      "destination": "/tinglish-vk-realty/index.html"
+    },
+    {
+      "source": "/tinglish-vk-realty/login",
+      "destination": "/tinglish-vk-realty/login.html"
+    },
+    {
+      "source": "/tinglish-vk-realty/dashboard",
+      "destination": "https://3.27.169.179.nip.io/tinglish-vk-realty/dashboard"
+    },
+    {
+      "source": "/tinglish-vk-realty/o/:role_slug",
+      "destination": "https://3.27.169.179.nip.io/tinglish-vk-realty/o/:role_slug"
+    },
+    {
+      "source": "/tinglish-vk-realty/o/:role_slug/dashboard",
+      "destination": "https://3.27.169.179.nip.io/tinglish-vk-realty/o/:role_slug/dashboard"
+    },
+    {
+      "source": "/tinglish-vk-realty/whatsapp/chat/:number_id",
+      "destination": "https://3.27.169.179.nip.io/tinglish-vk-realty/whatsapp/chat/:number_id"
+    },
+    {
+      "source": "/v2",
+      "destination": "https://3.27.169.179.nip.io/v2"
+    },
+    {
+      "source": "/realestate",
+      "destination": "https://3.27.169.179.nip.io/realestate"
+    },
+    {
+      "source": "/insurance",
+      "destination": "https://3.27.169.179.nip.io/insurance"
+    },
+    {
+      "source": "/fintech",
+      "destination": "https://3.27.169.179.nip.io/fintech"
+    }
+  ]
+}

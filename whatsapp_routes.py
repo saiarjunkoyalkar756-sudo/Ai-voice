@@ -121,19 +121,19 @@ class IncomingMessageBody(BaseModel):
 
 @router.post("/whatsapp/internal/incoming")
 async def whatsapp_internal_incoming(body: IncomingMessageBody, request: Request):
-    # SECURITY (HIGH-6): Require HMAC-SHA256 signature verification.
-    # The Node whatsapp-service must set X-Internal-Signature: sha256=<hmac>
-    # computed over the raw request body using WHATSAPP_INTERNAL_SECRET.
-    if WHATSAPP_INTERNAL_SECRET:
-        raw_body = await request.body()
-        provided_sig = request.headers.get("X-Internal-Signature", "")
-        expected_sig = "sha256=" + hmac.new(
-            WHATSAPP_INTERNAL_SECRET.encode(),
-            raw_body,
-            hashlib.sha256,
-        ).hexdigest()
-        if not hmac.compare_digest(provided_sig, expected_sig):
-            raise HTTPException(status_code=403, detail="Invalid webhook signature")
+    # Fail closed: require WHATSAPP_INTERNAL_SECRET and HMAC-SHA256 signature verification.
+    secret = os.environ.get("WHATSAPP_INTERNAL_SECRET", "") or WHATSAPP_INTERNAL_SECRET
+    if not secret:
+        raise HTTPException(status_code=503, detail="WhatsApp internal secret is not configured")
+    raw_body = await request.body()
+    provided_sig = request.headers.get("X-Internal-Signature", "")
+    expected_sig = "sha256=" + hmac.new(
+        secret.encode(),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(provided_sig, expected_sig):
+        raise HTTPException(status_code=403, detail="Invalid webhook signature")
 
     from whatsapp_reply_engine import generate_reply
 

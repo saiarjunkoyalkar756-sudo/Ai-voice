@@ -87,6 +87,8 @@ def _full_key(key: str) -> str:
 
 async def _ensure_redis() -> Any | None:
     global _redis, _redis_pool, _HAS_REDIS, _redis_retry_after
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
     if _redis is not None:
         return _redis
     if not _HAS_REDIS or time.monotonic() < _redis_retry_after:
@@ -215,6 +217,11 @@ async def kv_get(key: str) -> dict | list | str | None:
             except (json.JSONDecodeError, TypeError):
                 return decoded
         except Exception:
+            # Do not mix a partially failing Redis counter with the SQLite
+            # fallback: concurrent callers must observe one authoritative backend.
+            global _redis, _redis_retry_after
+            _redis = None
+            _redis_retry_after = time.monotonic() + _REDIS_RETRY_COOLDOWN_S
             _note_redis_failure()
     raw = await _sqlite_get(full)
     if raw is None:

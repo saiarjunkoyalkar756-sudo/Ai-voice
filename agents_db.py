@@ -239,6 +239,25 @@ async def create_default_related(agent_id: str | UUID) -> None:
 async def create_agent(payload: AgentCreateFull) -> FullAgentConfig:
     sb = await _supabase_write()
     agent_data = inject_org_id(payload.agent.model_dump())
+    org_id = str(agent_data.get("org_id") or "").strip()
+    if org_id:
+        try:
+            from org_store import get_organization
+
+            org = get_organization(org_id)
+            if org:
+                sb.table("organizations").upsert(
+                    {
+                        "id": org["id"],
+                        "name": org.get("name", "Workspace"),
+                        "slug": org.get("slug", org["id"][:8]),
+                        "status": org.get("status", "active"),
+                        "metadata": org.get("metadata") or {},
+                    },
+                    on_conflict="id",
+                ).execute()
+        except Exception as exc:
+            logger.debug("create_agent org upsert skipped: %s", exc)
     try:
         inserted = sb.table("agents").insert(agent_data).execute()
         row = (inserted.data or [None])[0]
@@ -319,8 +338,16 @@ async def activate_agent(agent_id: str | UUID) -> Agent:
         raise AgentsDbError("Agent not found", code="not_found")
 
     try:
-        sb.table("agents").update({"is_active": False}).neq("id", "00000000-0000-0000-0000-000000000000").execute()
-        res = sb.table("agents").update({"is_active": True}).eq("id", key).execute()
+        deactivate_q = (
+            sb.table("agents")
+            .update({"is_active": False})
+            .neq("id", "00000000-0000-0000-0000-000000000000")
+        )
+        deactivate_q = apply_org_filter(deactivate_q)
+        deactivate_q.execute()
+        activate_q = sb.table("agents").update({"is_active": True}).eq("id", key)
+        activate_q = apply_org_filter(activate_q)
+        res = activate_q.execute()
         updated = (res.data or [None])[0]
         if not updated:
             raise AgentsDbError("Failed to activate agent")
@@ -345,7 +372,9 @@ async def update_agent(agent_id: str | UUID, payload: AgentUpdate) -> Agent:
         return _row_to_agent(row)
 
     try:
-        res = sb.table("agents").update(updates).eq("id", str(agent_id)).execute()
+        update_q = sb.table("agents").update(updates).eq("id", str(agent_id))
+        update_q = apply_org_filter(update_q)
+        res = update_q.execute()
         row = (res.data or [None])[0]
         if not row:
             raise AgentsDbError("Agent not found", code="not_found")
@@ -366,7 +395,9 @@ async def delete_agent(agent_id: str | UUID) -> bool:
         existing = await get_agent_row(agent_id)
         if not existing:
             return False
-        sb.table("agents").delete().eq("id", str(agent_id)).execute()
+        del_q = sb.table("agents").delete().eq("id", str(agent_id))
+        del_q = apply_org_filter(del_q)
+        del_q.execute()
         return True
     except Exception as exc:
         err = str(exc)

@@ -284,5 +284,5 @@ def api_settings_password() -> str:
     return (
         os.environ.get("API_SETTINGS_PASSWORD")
         or read_env_file().get("API_SETTINGS_PASSWORD")
-        or "test@123"
-    )
+        or ""
+    ).strip()

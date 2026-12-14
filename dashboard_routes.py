@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -13,7 +14,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from auth import create_api_settings_token, require_api_settings_access, require_auth
+from auth import create_api_settings_token, require_api_settings_access, require_auth, require_superadmin
+from backend.security import auth_rate_limiter, safe_subpath
+from backend.tenancy import require_org_roles
+from tenancy import AuthContext
 from env_manager import api_settings_password, get_api_keys_for_dashboard, update_env_keys
 from dashboard_analytics import (
     TONE_PRESETS,
@@ -566,7 +570,7 @@ class ToneBody(BaseModel):
 
 
 @router.post("/api/settings/tone")
-async def post_tone(body: ToneBody, user: str = Depends(require_auth)):
+async def post_tone(body: ToneBody, ctx: AuthContext = Depends(require_org_roles({"owner", "admin"}))):
     tone = body.tone
     if tone not in TONE_PRESETS:
         raise HTTPException(status_code=400, detail="Invalid tone preset")
@@ -613,18 +617,24 @@ class ApiKeysUpdateBody(BaseModel):
 
 
 @router.post("/api/settings/api-keys/unlock")
-async def unlock_api_settings(body: ApiSettingsUnlockBody, user: str = Depends(require_auth)):
-    if body.password != api_settings_password():
+async def unlock_api_settings(body: ApiSettingsUnlockBody, request: Request, ctx: AuthContext = Depends(require_superadmin)):
+    client_ip = request.client.host if request.client else "unknown"
+    auth_rate_limiter.check_or_raise(f"unlock:{client_ip}:{ctx.email}", limit=6, window_seconds=300)
+    try:
+        expected = api_settings_password()
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if not hmac.compare_digest(body.password.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(status_code=403, detail="Invalid API settings password")
     return {
         "success": True,
-        "api_settings_token": create_api_settings_token(user),
+        "api_settings_token": create_api_settings_token(ctx.email),
         "expires_minutes": 60,
     }
 
 
 @router.get("/api/settings/api-keys")
-async def get_api_keys(_user: str = Depends(require_api_settings_access)):
+async def get_api_keys(_ctx: AuthContext = Depends(require_superadmin), _user: str = Depends(require_api_settings_access)):
     from config_store import get_voice_config_payload
 
     payload = get_api_keys_for_dashboard()
@@ -633,7 +643,7 @@ async def get_api_keys(_user: str = Depends(require_api_settings_access)):
 
 
 @router.put("/api/settings/api-keys")
-async def put_api_keys(body: ApiKeysUpdateBody, _user: str = Depends(require_api_settings_access)):
+async def put_api_keys(body: ApiKeysUpdateBody, _ctx: AuthContext = Depends(require_superadmin), _user: str = Depends(require_api_settings_access)):
     from config_store import apply_voice_config, get_voice_config_payload
 
     applied = update_env_keys(body.keys)
@@ -675,7 +685,7 @@ async def put_api_keys(body: ApiKeysUpdateBody, _user: str = Depends(require_api
 
 @router.get("/api/settings/phone-numbers")
 async def get_phone_numbers(user: str = Depends(require_auth)):
-    raw = os.environ.get("INBOUND_PHONE_NUMBERS", "")
+    raw = os.environ.get("INBOUND_PHONE_NUMBERS") or os.environ.get("SARVAM_AGENT_PHONES", "")
     numbers = [normalize_phone_number(n.strip()) for n in raw.split(",") if n.strip()]
     return {
         "sip_trunk_id": os.environ.get("SIP_TRUNK_ID", ""),
@@ -690,7 +700,7 @@ class AgentToggleBody(BaseModel):
 
 
 @router.post("/api/agents/{agent_id}/toggle")
-async def toggle_agent(agent_id: str, body: AgentToggleBody, user: str = Depends(require_auth)):
+async def toggle_agent(agent_id: str, body: AgentToggleBody, ctx: AuthContext = Depends(require_org_roles({"owner", "admin"}))):
     _apply_supabase_env_safe()
     import agents_db
     from agent_models import AgentUpdate
@@ -715,12 +725,15 @@ class AssignKnowledgeBody(BaseModel):
 
 
 @router.post("/api/agents/{agent_id}/assign-knowledge")
-async def assign_knowledge(agent_id: str, body: AssignKnowledgeBody, user: str = Depends(require_auth)):
+async def assign_knowledge(agent_id: str, body: AssignKnowledgeBody, ctx: AuthContext = Depends(require_org_roles({"owner", "admin"}))):
     path = body.knowledge_data_path.strip()
-    full_path = path if os.path.isabs(path) else os.path.join(BASE_DIR, path)
-    if not os.path.exists(full_path):
-        raise HTTPException(status_code=404, detail=f"Knowledge file not found: {path}")
+    data_dir = os.path.join(BASE_DIR, "data")
+    rel = path[len("data/"):] if path.startswith("data/") else path
+    resolved = safe_subpath(data_dir, rel)
+    if not resolved or not resolved.is_file():
+        raise HTTPException(status_code=400 if resolved is None else 404, detail=f"Invalid or missing knowledge file: {path}")
 
+    full_path = str(resolved)
     file_size = os.path.getsize(full_path)
     _apply_supabase_env_safe()
     import agents_db
@@ -757,7 +770,7 @@ def _local_monitor_enabled() -> bool:
 
 
 @router.get("/api/local/live-calls")
-async def local_live_calls():
+async def local_live_calls(_ctx=Depends(require_superadmin)):
     """Active + recent local test calls from data/live_test/."""
     if not _local_monitor_enabled():
         raise HTTPException(status_code=404, detail="LOCAL_LIVE_MONITOR is disabled")
@@ -777,6 +790,7 @@ async def local_live_events(
     room_id: str = Query(..., min_length=1),
     after: int = Query(0, ge=0),
     limit: int = Query(500, ge=1, le=2000),
+    _ctx=Depends(require_superadmin),
 ):
     if not _local_monitor_enabled():
         raise HTTPException(status_code=404, detail="LOCAL_LIVE_MONITOR is disabled")
@@ -789,6 +803,7 @@ async def local_live_events(
 async def local_agent_log_tail(
     lines: int = Query(80, ge=10, le=500),
     room_id: str | None = Query(None),
+    _ctx=Depends(require_superadmin),
 ):
     if not _local_monitor_enabled():
         raise HTTPException(status_code=404, detail="LOCAL_LIVE_MONITOR is disabled")

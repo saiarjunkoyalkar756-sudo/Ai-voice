@@ -1,0 +1,239 @@
+"""Refresh token, session revocation, and scoped/expiring API keys service + FastAPI router."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import hashlib
+import secrets
+import threading
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from auth import create_access_token, decode_token_payload, require_auth_context
+from backend.tenancy import require_org_context, require_org_roles
+from tenancy import AuthContext
+
+
+def _hash_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+class SessionManager:
+    """In-memory + DB-compatible session, JTI revocation, & refresh-token store."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._refresh_tokens: dict[str, dict[str, Any]] = {}
+        self._revoked_jtis: set[str] = set()
+        self._user_revoked_before: dict[str, int] = {}
+
+    def issue_refresh_token(self, user_id: str, email: str, org_id: str | None, role: str, is_superadmin: bool) -> str:
+        raw = secrets.token_urlsafe(36)
+        digest = _hash_token(raw)
+        with self._lock:
+            self._refresh_tokens[digest] = {
+                "user_id": user_id,
+                "email": email,
+                "org_id": org_id,
+                "role": role,
+                "is_superadmin": is_superadmin,
+                "expires_at": datetime.now(timezone.utc) + timedelta(days=30),
+                "revoked": False,
+            }
+        return raw
+
+    def rotate_refresh_token(self, raw_refresh: str) -> tuple[str, str]:
+        digest = _hash_token(raw_refresh)
+        with self._lock:
+            rec = self._refresh_tokens.get(digest)
+            if not rec or rec["revoked"] or rec["expires_at"] < datetime.now(timezone.utc):
+                raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+            rec["revoked"] = True
+            access = create_access_token(
+                rec["email"],
+                user_id=rec["user_id"],
+                org_id=rec["org_id"],
+                role=rec["role"],
+                is_superadmin=rec["is_superadmin"],
+            )
+            new_refresh = secrets.token_urlsafe(36)
+            self._refresh_tokens[_hash_token(new_refresh)] = {
+                **rec,
+                "expires_at": datetime.now(timezone.utc) + timedelta(days=30),
+                "revoked": False,
+            }
+            return access, new_refresh
+
+    def revoke_jti(self, jti: str) -> None:
+        if jti:
+            with self._lock:
+                self._revoked_jtis.add(jti)
+
+    def is_jti_revoked(self, jti: str) -> bool:
+        with self._lock:
+            return jti in self._revoked_jtis
+
+    def revoke_user(self, user_id: str) -> None:
+        if not user_id:
+            return
+        now_ts = int(datetime.now(timezone.utc).timestamp()) + 1
+        with self._lock:
+            self._user_revoked_before[str(user_id)] = now_ts
+            for rec in self._refresh_tokens.values():
+                if str(rec.get("user_id") or "") == str(user_id):
+                    rec["revoked"] = True
+
+    def is_user_revoked_before(self, user_id: str, token_iat: int) -> bool:
+        with self._lock:
+            cutoff = self._user_revoked_before.get(str(user_id))
+            return bool(cutoff and int(token_iat) < cutoff)
+
+
+class ApiKeyStore:
+    """Tenant-scoped API keys (SHA-256 hashed at rest) with scopes, expiration, and IP restrictions."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._keys: dict[str, dict[str, Any]] = {}
+
+    def create_key(
+        self,
+        org_id: str,
+        name: str,
+        *,
+        scopes: list[str] | None = None,
+        expires_in_days: int | None = None,
+        ip_allowlist: list[str] | None = None,
+    ) -> dict[str, Any]:
+        raw = f"vk_live_{secrets.token_urlsafe(24)}"
+        now = datetime.now(timezone.utc)
+        expires_at = (now + timedelta(days=expires_in_days)).isoformat() if expires_in_days and expires_in_days > 0 else None
+        rec = {
+            "id": secrets.token_hex(8),
+            "org_id": org_id,
+            "name": (name or "Default Key").strip(),
+            "prefix": raw[:14],
+            "key_hash": _hash_token(raw),
+            "scopes": [s.strip() for s in (scopes or ["leads:write", "calls:write", "read:basic"]) if s.strip()],
+            "ip_allowlist": [ip.strip() for ip in (ip_allowlist or []) if ip.strip()],
+            "expires_at": expires_at,
+            "last_used_at": None,
+            "created_at": now.isoformat(),
+            "revoked": False,
+        }
+        with self._lock:
+            self._keys[rec["id"]] = rec
+        return {**{k: v for k, v in rec.items() if k != "key_hash"}, "api_key": raw}
+
+    def list_keys(self, org_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {k: v for k, v in r.items() if k != "key_hash"}
+                for r in self._keys.values()
+                if r["org_id"] == org_id and not r["revoked"]
+            ]
+
+    def revoke_key(self, org_id: str, key_id: str) -> bool:
+        with self._lock:
+            rec = self._keys.get(key_id)
+            if not rec or rec["org_id"] != org_id:
+                return False
+            rec["revoked"] = True
+            return True
+
+    def verify_key(
+        self,
+        org_id: str,
+        raw_key: str,
+        *,
+        required_scope: str | None = None,
+        client_ip: str | None = None,
+    ) -> bool:
+        digest = _hash_token(raw_key or "")
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            for r in self._keys.values():
+                if r["org_id"] != org_id or r["revoked"] or r["key_hash"] != digest:
+                    continue
+                if r.get("expires_at"):
+                    try:
+                        exp = datetime.fromisoformat(str(r["expires_at"]))
+                        if exp < now:
+                            return False
+                    except Exception:
+                        return False
+                if required_scope and required_scope not in (r.get("scopes") or []):
+                    return False
+                allowlist = r.get("ip_allowlist") or []
+                if allowlist and client_ip and client_ip not in allowlist:
+                    return False
+                r["last_used_at"] = now.isoformat()
+                return True
+        return False
+
+
+session_manager = SessionManager()
+api_key_store = ApiKeyStore()
+router = APIRouter(prefix="/api/v2/auth", tags=["auth-v2"])
+
+
+class RefreshBody(BaseModel):
+    refresh_token: str
+
+
+class RevokeBody(BaseModel):
+    token: str | None = None
+
+
+class CreateApiKeyBody(BaseModel):
+    name: str = "Lead Ingest Key"
+    scopes: list[str] = ["leads:write", "calls:write", "read:basic"]
+    expires_in_days: int | None = None
+    ip_allowlist: list[str] = []
+
+
+@router.post("/refresh")
+async def refresh_session(body: RefreshBody):
+    access, new_refresh = session_manager.rotate_refresh_token(body.refresh_token)
+    return {"access_token": access, "refresh_token": new_refresh, "token_type": "bearer"}
+
+
+@router.post("/revoke")
+async def revoke_session(body: RevokeBody, ctx: AuthContext = Depends(require_auth_context)):
+    if body.token:
+        payload = decode_token_payload(body.token)
+        if payload and payload.get("jti"):
+            session_manager.revoke_jti(str(payload["jti"]))
+    return {"revoked": True, "user_id": ctx.user_id}
+
+
+@router.get("/api-keys")
+async def list_api_keys(ctx: AuthContext = Depends(require_org_context)):
+    return {"api_keys": api_key_store.list_keys(str(ctx.org_id or ""))}
+
+
+@router.post("/api-keys", status_code=201)
+async def create_api_key(
+    body: CreateApiKeyBody,
+    ctx: AuthContext = Depends(require_org_roles({"owner", "admin"})),
+):
+    return {
+        "api_key": api_key_store.create_key(
+            str(ctx.org_id or ""),
+            body.name,
+            scopes=body.scopes,
+            expires_in_days=body.expires_in_days,
+            ip_allowlist=body.ip_allowlist,
+        )
+    }
+
+
+@router.delete("/api-keys/{key_id}")
+async def delete_api_key(
+    key_id: str,
+    ctx: AuthContext = Depends(require_org_roles({"owner", "admin"})),
+):
+    if not api_key_store.revoke_key(str(ctx.org_id or ""), key_id):
+        raise HTTPException(status_code=404, detail="API key not found")
+    return {"revoked": True}

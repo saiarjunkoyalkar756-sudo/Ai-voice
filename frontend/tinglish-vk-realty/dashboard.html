@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/static/favicon.png">
   <link rel="preload" as="font" type="font/ttf" href="/static/vendor/fonts/cy-grotesk-wide-light.ttf" crossorigin>
   <link rel="stylesheet" href="/static/styles.css?v=20260701">
-  <link rel="stylesheet" href="/static/vercel-ui.css?v=20260730">
+  <link rel="stylesheet" href="/static/vercel-ui.css?v=20260731">
   <link rel="stylesheet" href="/static/dashboard-v2.css?v=20260705b">
   <link rel="stylesheet" href="/static/tinglish-vk-realty/vk-realty-dashboard.css?v=20260710a">
   <link rel="stylesheet" href="/static/tinglish-vk-realty/vk-realty-organisation.css?v=20260704">
@@ -158,7 +158,7 @@
               <span class="sidebar-logout-label">Sign out</span>
             </button>
           </div>
-          <a class="vk-support-link" href="mailto:support@outpero.com?subject=VK%20Realty%20dashboard%20help" title="Email OUTPERO support">
+          <a class="vk-support-link" href="/crm?tab=settings" title="Voicely help and support">
             <span class="nav-icon" data-lucide="help-circle" aria-hidden="true"></span>
             <span>Help &amp; support</span>
           </a>
@@ -1694,96 +1694,17 @@
 
       <section id="page-billing" class="page vui-page page-billing">
         <header class="billing-hero">
-          <p class="billing-eyebrow">Cyberhost · Voice Platform</p>
-          <h2>Voice AI that feels<br>completely human.</h2>
+          <p class="billing-eyebrow">Voicely · Voice Platform</p>
+          <h2>Transparent Voice AI<br>plans &amp; credits.</h2>
           <p class="billing-hero-sub vk-billing-powered">
             <span class="vk-powered-label">Powered by</span>
             <img class="vk-powered-logo vk-powered-logo--billing" src="/static/vendor/images/voicely-logo-powered.png?v=20260725" alt="Voicely" width="155" height="44" loading="lazy" decoding="async">
-            — sub-40ms latency, studio-grade output, every Indian language. Built for sales teams that demand perfection.
+            — sub-40ms latency, backend-verified usage metering, and immutable credit ledgers.
           </p>
         </header>
 
-        <div class="pricing-grid">
-          <div class="pricing-card">
-            <div class="pricing-card-inner">
-              <p class="pricing-tier-label">Pro</p>
-              <p class="pricing-tier-desc">For small teams finding their voice.</p>
-              <div class="pricing-price">
-                <span class="pricing-currency">₹</span>
-                <span class="pricing-amount">10,455.22</span>
-              </div>
-              <p class="pricing-period">per month</p>
-              <div class="pricing-includes">
-                <span class="pricing-includes-value">1,500</span>
-                <span class="pricing-includes-label">minutes included / month</span>
-              </div>
-              <p class="pricing-effective">Effective rate: <strong>₹ 6.97</strong> / min</p>
-              <ul class="pricing-features">
-                <li><span data-lucide="check"></span> 1 voice agent</li>
-                <li><span data-lucide="check"></span> Sub-40ms Sonic TTS</li>
-                <li><span data-lucide="check"></span> 5 Indian languages</li>
-                <li><span data-lucide="check"></span> Call transcripts &amp; summaries</li>
-                <li><span data-lucide="check"></span> WhatsApp sharing</li>
-                <li><span data-lucide="check"></span> Email support</li>
-              </ul>
-              <button class="pricing-btn pricing-btn-outline">Get Started</button>
-            </div>
-          </div>
-
-          <div class="pricing-card pricing-card-featured">
-            <div class="pricing-card-inner">
-              <span class="pricing-popular">Most Popular</span>
-              <p class="pricing-tier-label">Super</p>
-              <p class="pricing-tier-desc">For teams scaling their pipeline.</p>
-              <div class="pricing-price">
-                <span class="pricing-currency">₹</span>
-                <span class="pricing-amount">56,119.40</span>
-              </div>
-              <p class="pricing-period">per month</p>
-              <div class="pricing-includes">
-                <span class="pricing-includes-value">10,000</span>
-                <span class="pricing-includes-label">minutes included / month</span>
-              </div>
-              <p class="pricing-effective">Effective rate: <strong>₹ 5.61</strong> / min</p>
-              <ul class="pricing-features">
-                <li><span data-lucide="check"></span> 5 voice agents</li>
-                <li><span data-lucide="check"></span> Sub-40ms Sonic TTS</li>
-                <li><span data-lucide="check"></span> All 10 Indian languages</li>
-                <li><span data-lucide="check"></span> Transcripts &amp; AI summaries</li>
-                <li><span data-lucide="check"></span> WhatsApp + Email outreach</li>
-                <li><span data-lucide="check"></span> 1 voice clone included</li>
-                <li><span data-lucide="check"></span> Advanced analytics</li>
-                <li><span data-lucide="check"></span> Priority Slack support</li>
-              </ul>
-              <button class="pricing-btn pricing-btn-filled">Get Started</button>
-            </div>
-          </div>
-
-          <div class="pricing-card">
-            <div class="pricing-card-inner">
-              <p class="pricing-tier-label">Voice Cloning</p>
-              <p class="pricing-tier-desc">Your brand voice, replicated with precision.</p>
-              <div class="pricing-price">
-                <span class="pricing-currency">₹</span>
-                <span class="pricing-amount">15,000</span>
-              </div>
-              <p class="pricing-period">one‑time setup fee</p>
-              <div class="pricing-includes">
-                <span class="pricing-includes-value">45 min</span>
-                <span class="pricing-includes-label">audio training required</span>
-              </div>
-              <p class="pricing-effective">Delivery time: <strong>48 hours</strong></p>
-              <ul class="pricing-features">
-                <li><span data-lucide="check"></span> Studio-grade fidelity</li>
-                <li><span data-lucide="check"></span> Exact tone &amp; pronunciation</li>
-                <li><span data-lucide="check"></span> Multiple language support</li>
-                <li><span data-lucide="check"></span> Secure encryption &amp; safety</li>
-                <li><span data-lucide="check"></span> Lifetime ownership</li>
-                <li><span data-lucide="check"></span> Unlimited streams</li>
-              </ul>
-              <button class="pricing-btn pricing-btn-outline">Request Voice Clone</button>
-            </div>
-          </div>
+        <div id="vk-live-billing-mount">
+          <div class="card"><p class="muted">Loading live billing summary &amp; plans from backend…</p></div>
         </div>
       </section>
     </main>

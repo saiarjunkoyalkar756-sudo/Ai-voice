@@ -286,7 +286,7 @@
         <div class="agent-status-row">
           <span class="status-dot ${active ? "" : "offline"}"></span>
           <span class="agent-status-name">Sumeet</span>
-          <span class="agent-status-state">${active ? "Answering calls" : "Paused — contact OUTPERO"}</span>
+          <span class="agent-status-state">${active ? "Answering calls" : "Paused"}</span>
         </div>
       `;
       return;
@@ -1070,8 +1070,8 @@
         window.apiJson("/api/settings/business-hours"),
         window.apiJson("/api/settings/notifications"),
         window.apiJson("/api/settings/tone"),
-        window.apiJson("/api/settings/phone-numbers"),
-        window.apiJson("/api/agents"),
+        window.apiJson("/api/settings/phone-numbers").catch(() => ({})),
+        window.apiJson("/api/agents").catch(() => []),
       ]);
 
       document.getElementById("hours-open") && (document.getElementById("hours-open").value = hours.open_time || "09:00");
