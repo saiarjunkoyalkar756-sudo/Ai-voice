@@ -1495,7 +1495,7 @@ body {
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--vk-green);
+  color: #6ee7b7;
 }
 
 .vk-login-form-pane {
@@ -1510,9 +1510,12 @@ body {
 
 .vk-login-form-center {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: center;
   width: 100%;
+  max-width: 420px;
+  margin: 0 auto;
 }
 
 .vk-login-form-pane::before {
@@ -1539,7 +1542,7 @@ body {
 .vk-login-form-pane .vk-form--minimal {
   position: relative;
   z-index: 1;
-  width: min(380px, 100%);
+  width: 100%;
 }
 
 .vk-login-heading {
@@ -1955,7 +1958,7 @@ body {
 
 .vk-login-tab {
   flex: 1;
-  padding: 11px 16px;
+  padding: 11px 14px;
   border: none;
   border-radius: 10px;
   background: transparent;
@@ -1964,6 +1967,7 @@ body {
   font-weight: 600;
   color: var(--vk-muted);
   cursor: pointer;
+  white-space: nowrap;
   transition: background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -2527,27 +2531,7 @@ body.vk-login-page .vk-login-shell {
             </div>
             <button type="submit" class="vk-btn vk-btn--primary" id="login-submit">Sign In</button>
             <p class="vk-error" id="login-error" aria-live="polite"></p>
-            
-            <div class="vk-login-powered" aria-label="Powered by Voicely" style="margin-top: 24px; text-align: center;">
-              <span class="vk-powered-label" style="font-size: 12px; color: var(--vk-muted); margin-right: 8px;">Powered by</span>
-              <img
-                class="vk-powered-logo vk-powered-logo--login"
-                src="/brand/logo-nav.png"
-                alt="Voicely"
-                width="140"
-                height="40"
-                style="vertical-align: middle;"
-                loading="lazy"
-                decoding="async"
-              >
-            </div>
           </form>
-
-          <div id="google-signin-section" style="margin-top: 20px; text-align: center;">
-            <div class="vk-login-divider"><span>or continue with</span></div>
-            <div id="google-signin-button" style="display:flex;justify-content:center;min-height:40px;"></div>
-            <p id="google-signin-status" class="vk-error" style="margin-top:8px;"></p>
-          </div>
 
           <!-- 2. Email OTP Login Form -->
           <form id="otp-login-form" class="vk-form vk-form--minimal" hidden>
@@ -2624,6 +2608,26 @@ body.vk-login-page .vk-login-shell {
             <button type="submit" class="vk-btn vk-btn--primary" id="register-submit" style="margin-top: 12px;">Create Account</button>
             <p class="vk-error" id="register-error" aria-live="polite"></p>
           </form>
+
+          <div id="google-signin-section" style="margin-top: 20px; text-align: center;">
+            <div class="vk-login-divider"><span>or continue with</span></div>
+            <div id="google-signin-button" style="display:flex;justify-content:center;min-height:40px;"></div>
+            <p id="google-signin-status" class="vk-error" style="margin-top:8px;"></p>
+          </div>
+
+          <div class="vk-login-powered" aria-label="Powered by Voicely" style="margin-top: 24px; text-align: center;">
+            <span class="vk-powered-label" style="font-size: 12px; color: var(--vk-muted); margin-right: 8px;">Powered by</span>
+            <img
+              class="vk-powered-logo vk-powered-logo--login"
+              src="/brand/logo-nav.png"
+              alt="Voicely"
+              width="140"
+              height="40"
+              style="vertical-align: middle;"
+              loading="lazy"
+              decoding="async"
+            >
+          </div>
 
         </div>
       </div>

@@ -821,7 +821,13 @@ async def get_login_page():
     login_html = os.path.join(FRONTEND_DIR, "login.html")
     if os.path.exists(login_html):
         with open(login_html, "r", encoding="utf-8") as f:
-            return HTMLResponse(content=f.read())
+            return HTMLResponse(
+                content=f.read(),
+                headers={
+                    "Cache-Control": "no-store, no-cache, must-revalidate",
+                    "Pragma": "no-cache",
+                },
+            )
     raise HTTPException(status_code=404, detail="Login page not found")
 
 @app.get("/api/config")
