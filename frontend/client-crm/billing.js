@@ -651,17 +651,27 @@ export async function renderBillingWorkspace(contentEl, me, { rerender } = {}) {
     } else if (subTab === "settings") {
       const s = summary.settings || {};
       bodyEl.innerHTML = `
-        <div class="card" style="max-width:620px">
-          <h3 style="margin:0 0 12px">Organization Billing Settings</h3>
-          <form id="billing-settings-form" style="display:grid;gap:12px">
-            <label class="field"><span>Billing Currency</span><select class="input" name="currency"><option value="INR" ${s.currency === "INR" ? "selected" : ""}>INR (₹)</option><option value="USD" ${s.currency === "USD" ? "selected" : ""}>USD ($)</option></select></label>
-            <label class="field"><span>Monthly Spend Cap (optional)</span><input class="input" type="number" step="10" name="monthly_spend_limit" value="${esc(s.monthly_spend_limit || "")}" placeholder="e.g. 50000" /></label>
-            <label class="field"><span>Daily Call Limit (optional)</span><input class="input" type="number" name="daily_call_limit" value="${esc(s.daily_call_limit ?? "")}" placeholder="e.g. 500" /></label>
-            <label class="field"><span>Billing Email</span><input class="input" type="email" name="billing_email" value="${esc(s.billing_email || "")}" /></label>
-            <label class="field"><span>Tax ID / GSTIN</span><input class="input" name="tax_id" value="${esc(s.tax_id || "")}" /></label>
-            ${isAdmin ? `<button class="btn btn-primary btn-voicely btn-sm" type="submit">Save Billing Settings</button>` : `<span class="muted">Owner/Admin role required to edit settings.</span>`}
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px">
+            <div>
+              <span class="section-label">Workspace Billing Rules</span>
+              <h3 style="margin:2px 0 0">Organization Billing Settings</h3>
+            </div>
+            ${!isAdmin ? `<span class="tag tag-muted">Owner/Admin role required to edit</span>` : ""}
+          </div>
+          <form id="billing-settings-form" style="display:grid;gap:14px">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+              <label class="field"><span>Billing Currency</span><select class="input" name="currency"><option value="INR" ${s.currency === "INR" ? "selected" : ""}>INR (₹)</option><option value="USD" ${s.currency === "USD" ? "selected" : ""}>USD ($)</option></select></label>
+              <label class="field"><span>Monthly Spend Cap (optional)</span><input class="input" type="number" step="10" name="monthly_spend_limit" value="${esc(s.monthly_spend_limit || "")}" placeholder="e.g. 50000" /></label>
+              <label class="field"><span>Daily Call Limit (optional)</span><input class="input" type="number" name="daily_call_limit" value="${esc(s.daily_call_limit ?? "")}" placeholder="e.g. 500" /></label>
+              <label class="field"><span>Billing Email</span><input class="input" type="email" name="billing_email" value="${esc(s.billing_email || "")}" /></label>
+              <label class="field"><span>Tax ID / GSTIN</span><input class="input" name="tax_id" value="${esc(s.tax_id || "")}" /></label>
+            </div>
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+              ${isAdmin ? `<button class="btn btn-primary btn-voicely btn-sm" type="submit">Save Billing Settings</button>` : ""}
+              <div id="billing-settings-msg" class="muted"></div>
+            </div>
           </form>
-          <div id="billing-settings-msg" class="muted" style="margin-top:10px"></div>
         </div>
         <div class="card" style="margin-top:16px">
           <h3 style="margin:0 0 10px">Number Pricing Schedule</h3>

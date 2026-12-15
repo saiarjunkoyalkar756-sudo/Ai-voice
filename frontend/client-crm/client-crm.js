@@ -1,5 +1,5 @@
 import { apiFetch, esc, setToken } from "/static/shared/api.js";
-import { openRazorpayOrder, renderBillingWorkspace } from "/static/client-crm/billing.js?v=20261214b";
+import { openRazorpayOrder, renderBillingWorkspace } from "/static/client-crm/billing.js?v=20261215c";
 import {
   renderAnalyticsWorkspace,
   renderCampaignsWorkspace,

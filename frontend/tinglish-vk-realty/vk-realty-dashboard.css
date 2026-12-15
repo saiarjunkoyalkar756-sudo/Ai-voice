@@ -3416,6 +3416,13 @@ body.vui-v2 .integration-modal-actions #integration-save-btn.btn-voicely:hover:n
   white-space: nowrap;
 }
 
+/* Never stretch submit buttons full-width across CSS grid forms */
+.vui-v2 form button[type="submit"],
+.vui-v2 .vui-page form .btn {
+  justify-self: start;
+  width: auto;
+}
+
 .vui-v2 .btn-danger-outline:hover:not(:disabled) {
   border-color: rgba(220, 38, 38, 0.45) !important;
   color: #b91c1c !important;
