@@ -1,0 +1,7 @@
+brand/orig_speaksy/
+*.log
+*.bak
+.DS_Store
+node_modules/
+.git/
+__pycache__/
