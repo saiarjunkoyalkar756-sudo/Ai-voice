@@ -181,29 +181,56 @@ async def admin_org_members(org_id: str, _ctx: AuthContext = Depends(require_sup
 
 
 @router.get("/users")
-async def admin_list_users(_ctx: AuthContext = Depends(require_superadmin)):
-    seen: dict[str, dict] = {}
+def admin_list_users(_ctx: AuthContext = Depends(require_superadmin)):
+    from backend.supabase_store import get_saas_supabase, rows as sb_rows
+
+    sb = get_saas_supabase()
+    if sb:
+        try:
+            res = sb.table("org_members").select("user_id,org_id,role,is_active,users(email,display_name)").limit(1000).execute()
+            raw = sb_rows(res)
+            if raw:
+                seen: dict[str, dict] = {}
+                for r in raw:
+                    uid = str(r.get("user_id") or "")
+                    u = r.get("users") or {}
+                    if isinstance(u, list):
+                        u = u[0] if u else {}
+                    key = uid or str(u.get("email") or "")
+                    if key and key not in seen:
+                        seen[key] = {
+                            "user_id": uid,
+                            "org_id": str(r.get("org_id") or ""),
+                            "role": r.get("role") or "member",
+                            "email": u.get("email") or "",
+                            "display_name": u.get("display_name") or "",
+                        }
+                users = list(seen.values())
+                return {"users": users, "count": len(users)}
+        except Exception:
+            pass
+    seen_local: dict[str, dict] = {}
     for org in list_organizations(include_all=True):
         for m in list_org_members(org["id"]):
-            seen.setdefault(m.get("user_id") or m.get("email"), m)
-    users = list(seen.values())
+            seen_local.setdefault(m.get("user_id") or m.get("email"), m)
+    users = list(seen_local.values())
     return {"users": users, "count": len(users)}
 
 
 @router.get("/integrations")
-async def admin_list_integrations(_ctx: AuthContext = Depends(require_superadmin)):
-    """Return provider status summaries without exposing credentials."""
+def admin_list_integrations(_ctx: AuthContext = Depends(require_superadmin)):
+    """Return provider status summaries without exposing credentials (single batch query)."""
+    connected_map = integration_store.list_connected_map()
     rows = []
     for org in list_organizations(include_all=True):
-        integrations = integration_store.list_for_org(str(org["id"]))
-        connected = [item for item in integrations if item["status"] == "connected"]
+        provs = connected_map.get(str(org["id"]), [])
         rows.append(
             {
                 "org_id": org["id"],
                 "organization": org["name"],
                 "slug": org["slug"],
-                "connected": len(connected),
-                "providers": [item["provider"] for item in connected],
+                "connected": len(provs),
+                "providers": provs,
             }
         )
     return {"supported_providers": SUPPORTED_PROVIDERS, "organizations": rows}

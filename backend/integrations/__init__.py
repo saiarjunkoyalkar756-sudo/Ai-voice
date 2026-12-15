@@ -130,6 +130,27 @@ class IntegrationStore:
             )
         return out
 
+    def list_connected_map(self) -> dict[str, list[str]]:
+        """Batch-fetch connected provider names per org_id in a single query for admin views."""
+        by_org: dict[str, set[str]] = {}
+        supabase = get_supabase_client()
+        if supabase:
+            try:
+                result = supabase.table("crm_integrations").select("org_id,provider,status").eq("status", "connected").execute()
+                for row in result.data or []:
+                    oid = str(row.get("org_id") or "")
+                    if oid and row.get("provider"):
+                        by_org.setdefault(oid, set()).add(str(row["provider"]))
+            except Exception:
+                pass
+        with self._lock:
+            for (oid, prov), rec in self._items.items():
+                if rec.get("status") == "connected":
+                    by_org.setdefault(str(oid), set()).add(str(prov))
+                elif oid in by_org and prov in by_org[oid]:
+                    by_org[oid].discard(str(prov))
+        return {oid: sorted(provs) for oid, provs in by_org.items()}
+
     def connect(self, org_id: str, provider: str, credentials: dict[str, Any], config_json: dict[str, Any]) -> dict[str, Any]:
         if provider not in SUPPORTED_PROVIDERS:
             raise ValueError(f"Unsupported integration provider '{provider}'")

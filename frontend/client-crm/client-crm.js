@@ -293,11 +293,11 @@ async function renderAgents() {
         <span class="tag tag-info">Voicely Builder</span>
       </div>
       <p class="muted" style="margin:4px 0 10px;font-size:12.5px">Click any industry template below to prefill answers, customize your questions, generate your AI Employee, and launch a <strong>Browser Demo Call</strong> immediately.</p>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;margin:12px 0">
+      <div class="vk-template-grid">
         ${templates.map((t) => `
-          <button type="button" class="card" data-tpl-id="${esc(t.id)}" style="text-align:left;padding:12px;margin:0;cursor:pointer">
+          <button type="button" class="card" data-tpl-id="${esc(t.id)}">
             <strong style="font-size:13px">${esc(t.name)}</strong>
-            <span class="muted" style="display:block;font-size:11.5px;margin-top:3px">${esc(t.purpose.slice(0, 72))}…</span>
+            <span class="muted" style="display:block;font-size:11.5px">${esc(t.purpose.slice(0, 72))}…</span>
           </button>`).join("")}
       </div>
       <form id="create-agent-form" style="display:grid;gap:12px;margin-top:12px">
@@ -755,12 +755,14 @@ async function renderNumbers() {
                   </select>
                 </td>
                 <td><span class="tag ${n.status === "active" ? "tag-ok" : "tag-muted"}">${esc(n.status)}</span></td>
-                <td style="display:flex;gap:6px;flex-wrap:wrap">
-                  <button type="button" class="btn btn-secondary btn-sm" data-num-health="${esc(n.id)}">Health</button>
-                  <button type="button" class="btn btn-secondary btn-sm" data-num-toggle="${esc(n.id)}" data-next="${n.status === "active" ? "disabled" : "active"}">${n.status === "active" ? "Disable" : "Enable"}</button>
-                  ${n.from_pool
-                    ? `<button type="button" class="btn btn-secondary btn-sm" data-num-release="${esc(n.id)}" data-num-label="${esc(n.e164_number)}">Return to Pool</button>`
-                    : `<button type="button" class="btn btn-secondary btn-sm" data-num-remove="${esc(n.id)}" data-num-label="${esc(n.e164_number)}">Remove</button>`}
+                <td>
+                  <div class="vk-row-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" data-num-health="${esc(n.id)}">Health</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-num-toggle="${esc(n.id)}" data-next="${n.status === "active" ? "disabled" : "active"}">${n.status === "active" ? "Disable" : "Enable"}</button>
+                    ${n.from_pool
+                      ? `<button type="button" class="btn btn-secondary btn-sm btn-danger-outline" data-num-release="${esc(n.id)}" data-num-label="${esc(n.e164_number)}">Return to Pool</button>`
+                      : `<button type="button" class="btn btn-secondary btn-sm btn-danger-outline" data-num-remove="${esc(n.id)}" data-num-label="${esc(n.e164_number)}">Remove</button>`}
+                  </div>
                 </td>
               </tr>`).join("") || `<tr><td colspan="5" class="muted">No workspace phone numbers yet. Buy one from the ₹549 pool above or import your own Sarvam DID below.</td></tr>`}
           </tbody>

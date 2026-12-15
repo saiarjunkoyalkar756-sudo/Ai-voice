@@ -187,7 +187,9 @@ async function renderNumbers() {
         </label>
         <label class="field"><span>Sarvam App ID (optional)</span><input class="input" name="sarvam_app_id" placeholder="Conversatio-..." /></label>
         <label class="field"><span>Connection ID (optional)</span><input class="input" name="sarvam_connection_id" placeholder="7759af64-..." /></label>
-        <button class="btn btn-primary btn-voicely" type="submit">+ Post to ₹549 Pool</button>
+        <div style="display:flex;align-items:flex-end">
+          <button class="btn btn-primary btn-voicely btn-voicely--soft" type="submit" style="width:100%">+ Post to ₹549 Pool</button>
+        </div>
       </div>
     </form>
     <form id="add-did-form" class="card" style="margin-bottom:20px">
