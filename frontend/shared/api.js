@@ -51,7 +51,9 @@ export async function apiFetch(path, options = {}) {
       rawDetail && typeof rawDetail === "object"
         ? (rawDetail.error || rawDetail.message || rawDetail.detail || JSON.stringify(rawDetail))
         : (rawDetail || `HTTP ${resp.status}`);
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = resp.status;
+    throw err;
   }
   return data;
 }

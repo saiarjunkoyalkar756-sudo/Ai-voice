@@ -1,4 +1,4 @@
-import { apiFetch, esc, setToken } from "/static/shared/api.js";
+import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261215e";
 import { openRazorpayOrder, renderBillingWorkspace } from "/static/client-crm/billing.js?v=20261215c";
 import {
   renderAnalyticsWorkspace,
@@ -1083,6 +1083,7 @@ async function render() {
   try {
     const me = await apiFetch("/api/auth/me", { signal });
     if (activeAbort !== thisAbort) return;
+    document.getElementById("auth-gate-style")?.remove();
     await syncWorkspaceChrome(me);
 
     if (activeTab === "overview") await renderOverview(me, signal);
@@ -1100,6 +1101,13 @@ async function render() {
     else if (activeTab === "developers") await renderDevelopersWorkspace(contentEl, currentOrgId, render);
   } catch (err) {
     if (activeAbort !== thisAbort || err.name === "AbortError" || err.message?.includes("timed out")) return;
+    if (err.status === 401 || err.status === 403 || /not authenticated|unauthorized|invalid.*token|expired/i.test(err.message || "")) {
+      setToken("");
+      const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
+      window.location.replace(`/login?next=${nextUrl}`);
+      return;
+    }
+    document.getElementById("auth-gate-style")?.remove();
     if (statusEl) statusEl.textContent = "Sign-in required";
     contentEl.innerHTML = `<div class="card"><h3>Workspace notice</h3><p class="muted">${esc(err.message)}</p><a class="btn btn-primary btn-voicely" href="/login">Sign in</a></div>`;
   }

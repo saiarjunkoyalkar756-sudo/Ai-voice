@@ -1,4 +1,4 @@
-import { apiFetch, esc, setToken } from "/static/shared/api.js";
+import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261215e";
 
 const statusEl = document.getElementById("admin-status");
 const rolePill = document.getElementById("admin-role-pill");
@@ -583,11 +583,10 @@ async function render() {
   try {
     const me = await apiFetch("/api/auth/me");
     if (!me.is_superadmin) {
-      statusEl.textContent = me.email || "Member";
-      rolePill.textContent = "Access Denied";
-      contentEl.innerHTML = `<div class="card"><h3>Superadmin required</h3><p class="muted">Signed in as ${esc(me.email)}. Open <a href="/crm">Client CRM</a> instead.</p></div>`;
+      window.location.replace("/crm");
       return;
     }
+    document.getElementById("auth-gate-style")?.remove();
     statusEl.textContent = me.email;
     rolePill.textContent = "Superadmin";
     if (activeTab === "orgs") await renderOrgs();
@@ -599,6 +598,13 @@ async function render() {
     else if (activeTab === "health") await renderHealth();
     else if (activeTab === "governance") await renderGovernance();
   } catch (err) {
+    if (err.status === 401 || err.status === 403 || /not authenticated|unauthorized|invalid.*token|expired/i.test(err.message || "")) {
+      setToken("");
+      const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
+      window.location.replace(`/login?next=${nextUrl}`);
+      return;
+    }
+    document.getElementById("auth-gate-style")?.remove();
     statusEl.textContent = "Signed out";
     contentEl.innerHTML = `<div class="card"><h3>Sign-in required</h3><p class="muted">${esc(err.message)}</p><a class="btn btn-primary btn-voicely" href="/login">Sign in</a></div>`;
   }
