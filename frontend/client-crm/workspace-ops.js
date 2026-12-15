@@ -488,7 +488,7 @@ export async function renderAnalyticsWorkspace(contentEl) {
     <div class="bento-grid">
       <div class="card">
         <h3>Conversion Funnel</h3>
-        ${(data.funnel || []).map((f) => `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between"><span>${esc(f.stage)}</span><strong>${esc(f.count)}</strong></div><div style="height:8px;border-radius:4px;background:rgba(124,58,237,.15);margin-top:4px"><div style="height:8px;border-radius:4px;background:#7c3aed;width:${Math.min(100, Math.max(8, Number(f.count || 0) * 10))}%"></div></div></div>`).join("")}
+        ${(data.funnel || []).map((f) => `<div style="margin:10px 0"><div style="display:flex;justify-content:space-between;font-size:13px"><span>${esc(f.stage)}</span><strong>${esc(f.count)}</strong></div><div style="height:8px;border-radius:99px;background:rgba(16,185,129,.14);margin-top:5px"><div style="height:8px;border-radius:99px;background:#10b981;width:${Math.min(100, Math.max(8, Number(f.count || 0) * 10))}%"></div></div></div>`).join("")}
       </div>
       <div class="card">
         <h3>Calls by Outcome</h3>

@@ -9,7 +9,7 @@ import {
   renderKnowledgeWorkspace,
   renderLeadsWorkspace,
   renderTeamWorkspace,
-} from "/static/client-crm/workspace-ops.js";
+} from "/static/client-crm/workspace-ops.js?v=20261215d";
 
 const statusEl = document.getElementById("crm-status");
 const rolePill = document.getElementById("crm-role-pill");

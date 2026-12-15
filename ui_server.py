@@ -3531,7 +3531,13 @@ window.addEventListener('load', function () {
 });
 </script></body>""",
             )
-        return HTMLResponse(content=content)
+        return HTMLResponse(
+            content=content,
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "Pragma": "no-cache",
+            },
+        )
     return None
 
 
