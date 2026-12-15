@@ -35,6 +35,171 @@ let selectedAgentId = null;
 let agentWorkspaceTab = "overview";
 let activeAbort = null;
 let lastPreviewAudio = null;
+let activeLiveRoom = null;
+let activeLiveTimer = null;
+let activeLiveSeconds = 0;
+let activeLiveMuted = false;
+
+function formatCallDuration(secs) {
+  const m = String(Math.floor(secs / 60)).padStart(2, "0");
+  const s = String(secs % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+async function stopActiveLiveCall(ui) {
+  if (activeLiveTimer) {
+    clearInterval(activeLiveTimer);
+    activeLiveTimer = null;
+  }
+  activeLiveSeconds = 0;
+  activeLiveMuted = false;
+  if (activeLiveRoom) {
+    const r = activeLiveRoom;
+    activeLiveRoom = null;
+    try { await r.disconnect(); } catch {}
+  }
+  const sink = document.getElementById("crm-demo-audio-sink");
+  if (sink) sink.innerHTML = "";
+  if (ui?.waves) ui.waves.classList.remove("active");
+  if (ui?.pill) {
+    ui.pill.className = "tag tag-muted";
+    ui.pill.textContent = "Ended";
+  }
+  if (ui?.startBtn) {
+    ui.startBtn.hidden = false;
+    ui.startBtn.disabled = false;
+  }
+  if (ui?.muteBtn) {
+    ui.muteBtn.hidden = true;
+    ui.muteBtn.textContent = "Mute Mic";
+  }
+  if (ui?.endBtn) ui.endBtn.hidden = true;
+}
+
+function mountLiveBrowserCall(container, agentObj) {
+  if (!container || !agentObj?.id) return;
+  const agentName = agentObj.name || "AI Employee";
+  const langLabel = Array.isArray(agentObj.languages) ? agentObj.languages[0] : (agentObj.language || "en-in");
+  const voiceLabel = `${agentObj.tts_provider || "sarvam"} (${agentObj.tts_voice_id || "kavya"})`;
+
+  container.innerHTML = `
+    <div class="vk-livecall-console">
+      <div class="vk-livecall-status-row">
+        <div>
+          <strong>${esc(agentName)}</strong>
+          <div class="muted" style="font-size:12px">${esc(langLabel)} · ${esc(voiceLabel)}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="tag tag-info" data-lc-pill>Ready</span>
+          <span class="vk-livecall-timer" data-lc-timer>00:00</span>
+        </div>
+      </div>
+      <div class="vk-livecall-waves" data-lc-waves aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <div class="vk-livecall-controls">
+        <button type="button" class="btn btn-primary btn-voicely btn-voicely--soft" data-lc-start>Start Live Browser Call</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-lc-mute hidden>Mute Mic</button>
+        <button type="button" class="btn btn-sm vk-btn-endcall" data-lc-end hidden>End Call</button>
+      </div>
+      <div class="muted" style="font-size:12.5px" data-lc-status>Runs live over LiveKit WebRTC right inside your Voicely dashboard — no phone credits required.</div>
+    </div>`;
+
+  const ui = {
+    pill: container.querySelector("[data-lc-pill]"),
+    timer: container.querySelector("[data-lc-timer]"),
+    waves: container.querySelector("[data-lc-waves]"),
+    startBtn: container.querySelector("[data-lc-start]"),
+    muteBtn: container.querySelector("[data-lc-mute]"),
+    endBtn: container.querySelector("[data-lc-end]"),
+    status: container.querySelector("[data-lc-status]"),
+  };
+
+  ui.startBtn?.addEventListener("click", async () => {
+    await stopActiveLiveCall(null);
+    ui.startBtn.disabled = true;
+    if (ui.pill) { ui.pill.className = "tag tag-warn"; ui.pill.textContent = "Connecting…"; }
+    if (ui.status) ui.status.textContent = "Provisioning agent-scoped LiveKit room…";
+    try {
+      const data = await apiFetch(`/api/demo-token?agent_id=${encodeURIComponent(agentObj.id)}`);
+      if (!data.token || !data.url) throw new Error(data.detail || "Missing LiveKit room token");
+      const LK = window.LivekitClient;
+      if (!LK?.Room) throw new Error("LiveKit WebRTC client is still loading — try again in a second.");
+
+      const room = new LK.Room({ adaptiveStream: true, dynacast: true });
+      activeLiveRoom = room;
+      room.on(LK.RoomEvent.TrackSubscribed, (track) => {
+        if (track.kind === LK.Track.Kind.Audio) {
+          const el = track.attach();
+          el.autoplay = true;
+          const sink = document.getElementById("crm-demo-audio-sink");
+          if (sink) sink.appendChild(el);
+          el.play?.().catch(() => {});
+          ui.waves?.classList.add("active");
+        }
+      });
+      room.on(LK.RoomEvent.Disconnected, () => {
+        stopActiveLiveCall(ui);
+        if (ui.status) ui.status.textContent = "Call disconnected cleanly.";
+      });
+
+      if (ui.status) ui.status.textContent = `Connecting audio channel (${data.room})…`;
+      await room.connect(data.url, data.token);
+      await room.localParticipant.setMicrophoneEnabled(true);
+
+      activeLiveSeconds = 0;
+      if (ui.timer) ui.timer.textContent = "00:00";
+      activeLiveTimer = setInterval(() => {
+        activeLiveSeconds += 1;
+        if (ui.timer) ui.timer.textContent = formatCallDuration(activeLiveSeconds);
+      }, 1000);
+
+      if (ui.pill) { ui.pill.className = "tag tag-ok"; ui.pill.textContent = "LIVE"; }
+      if (ui.status) ui.status.textContent = `Connected to ${agentName} in room ${data.room}. Speak into your microphone.`;
+      ui.waves?.classList.add("active");
+      ui.startBtn.hidden = true;
+      if (ui.muteBtn) ui.muteBtn.hidden = false;
+      if (ui.endBtn) ui.endBtn.hidden = false;
+    } catch (err) {
+      await stopActiveLiveCall(null);
+      ui.startBtn.hidden = false;
+      ui.startBtn.disabled = false;
+      if (ui.pill) { ui.pill.className = "tag tag-danger"; ui.pill.textContent = "Error"; }
+      if (ui.status) ui.status.textContent = `Could not start browser call: ${err.message}`;
+    }
+  });
+
+  ui.muteBtn?.addEventListener("click", async () => {
+    if (!activeLiveRoom?.localParticipant) return;
+    activeLiveMuted = !activeLiveMuted;
+    try {
+      await activeLiveRoom.localParticipant.setMicrophoneEnabled(!activeLiveMuted);
+      ui.muteBtn.textContent = activeLiveMuted ? "Unmute Mic" : "Mute Mic";
+      if (ui.status) ui.status.textContent = activeLiveMuted ? "Microphone muted." : "Microphone unmuted — speaking live.";
+    } catch {}
+  });
+
+  ui.endBtn?.addEventListener("click", async () => {
+    await stopActiveLiveCall(ui);
+    if (ui.status) ui.status.textContent = "Live browser call ended.";
+  });
+}
+
+function openInDashboardCallModal(agentObj) {
+  const modal = document.getElementById("live-call-modal");
+  const titleEl = document.getElementById("live-call-title");
+  const bodyEl = document.getElementById("live-call-body");
+  if (!modal || !bodyEl) return;
+  if (titleEl) titleEl.textContent = agentObj?.name || "AI Employee";
+  modal.hidden = false;
+  mountLiveBrowserCall(bodyEl, agentObj);
+}
+
+document.getElementById("live-call-close")?.addEventListener("click", async () => {
+  await stopActiveLiveCall(null);
+  const modal = document.getElementById("live-call-modal");
+  if (modal) modal.hidden = true;
+});
 
 function showLoading(label = "Loading workspace…") {
   if (!contentEl) return;
@@ -444,9 +609,8 @@ async function renderAgents() {
 
   contentEl.querySelectorAll("[data-demo-agent]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      selectedAgentId = btn.dataset.demoAgent;
-      agentWorkspaceTab = "test";
-      renderAgentWorkspace();
+      const target = agents.find((x) => String(x.id) === String(btn.dataset.demoAgent));
+      if (target) openInDashboardCallModal(target);
     });
   });
 
@@ -623,13 +787,10 @@ async function renderAgentWorkspace() {
     panel.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
         <div class="card">
-          <h3>Browser WebRTC Demo Call (LiveKit)</h3>
-          <p class="muted">Test <strong>${esc(agent.name || "this agent")}</strong> directly in your browser right after setup — no phone number or carrier charge needed.</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-            <button type="button" class="btn btn-primary btn-voicely" id="webrtc-test-btn">Prepare Browser Demo Call →</button>
-            <a class="btn btn-secondary" href="/demo?agent_id=${encodeURIComponent(selectedAgentId)}" target="_blank" rel="noopener">Open Demo Call Window ↗</a>
-          </div>
-          <div id="webrtc-test-status" class="muted" style="margin-top:8px"></div>
+          <span class="section-label">LiveKit WebRTC</span>
+          <h3 style="margin:2px 0 6px">Live Browser Voice Call</h3>
+          <p class="muted" style="margin:0 0 12px;font-size:13px">Talk directly to <strong>${esc(agent.name || "this agent")}</strong> inside your dashboard — zero page redirects and zero PSTN credits used.</p>
+          <div id="agent-inline-livecall"></div>
         </div>
         <form id="sarvam-confirmed-test-form" class="card">
           <h3>Sarvam Phone Test Call (Confirmation Required)</h3>
@@ -642,18 +803,14 @@ async function renderAgentWorkspace() {
           <div id="sarvam-test-status" class="muted" style="margin-top:8px"></div>
         </form>
       </div>`;
-    document.getElementById("test-buy-number-btn")?.addEventListener("click", () => selectTab("numbers"));
-    document.getElementById("webrtc-test-btn")?.addEventListener("click", async () => {
-      const box = document.getElementById("webrtc-test-status");
-      if (box) box.textContent = "Creating agent-scoped LiveKit demo room…";
-      try {
-        const res = await apiFetch(`/api/demo-token?agent_id=${encodeURIComponent(selectedAgentId)}`);
-        if (res.error) throw new Error(res.error);
-        if (box) box.innerHTML = `LiveKit room ready for <strong>${esc(res.agent?.name || agent.name || "Agent")}</strong>: <code>${esc(res.room)}</code> · <a href="/demo?agent_id=${encodeURIComponent(selectedAgentId)}" target="_blank" rel="noopener">Launch Browser Demo Call ↗</a>`;
-      } catch (err) {
-        if (box) box.textContent = `Demo setup error: ${err.message}`;
-      }
+    mountLiveBrowserCall(document.getElementById("agent-inline-livecall"), {
+      id: selectedAgentId,
+      name: agent.name,
+      languages: agent.languages,
+      tts_provider: agent.tts_provider,
+      tts_voice_id: agent.tts_voice_id,
     });
+    document.getElementById("test-buy-number-btn")?.addEventListener("click", () => selectTab("numbers"));
     document.getElementById("sarvam-confirmed-test-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);

@@ -3454,3 +3454,101 @@ body.vui-v2 .integration-modal-actions #integration-save-btn.btn-voicely:hover:n
   margin: 0 !important;
   cursor: pointer;
 }
+
+/* ── In-Dashboard Live Browser WebRTC Call Console & Drawer ── */
+.vk-livecall-modal {
+  width: min(520px, 94vw) !important;
+  padding: 20px 22px !important;
+  border-radius: 16px !important;
+}
+
+.vk-livecall-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #163d18, #397e39);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  flex-shrink: 0;
+  box-shadow: 0 6px 14px -4px rgba(22, 61, 24, 0.4);
+}
+
+.vk-livecall-console {
+  border-radius: 12px;
+  border: 1px solid var(--vui-border, rgba(15, 23, 42, 0.1));
+  background: rgba(248, 250, 252, 0.85);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+[data-theme="dark"] .vk-livecall-console {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.vk-livecall-status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vk-livecall-timer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--vui-fg-muted, #475569);
+}
+
+.vk-livecall-waves {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 36px;
+  padding: 4px 0;
+}
+
+.vk-livecall-waves span {
+  width: 4px;
+  height: 8px;
+  border-radius: 99px;
+  background: #cbd5e1;
+  transition: height 0.14s ease, background 0.15s ease;
+}
+
+.vk-livecall-waves.active span {
+  background: #16a34a;
+  animation: vk-wave-pulse 0.8s ease-in-out infinite alternate;
+}
+
+.vk-livecall-waves.active span:nth-child(2n) { animation-delay: 0.15s; }
+.vk-livecall-waves.active span:nth-child(3n) { animation-delay: 0.3s; }
+
+@keyframes vk-wave-pulse {
+  from { height: 8px; }
+  to { height: 28px; }
+}
+
+.vk-livecall-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vk-btn-endcall {
+  background: #dc2626 !important;
+  color: #ffffff !important;
+  border-color: #dc2626 !important;
+}
+
+.vk-btn-endcall:hover:not(:disabled) {
+  background: #b91c1c !important;
+}

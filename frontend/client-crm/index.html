@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/static/styles.css?v=20260701" />
   <link rel="stylesheet" href="/static/vercel-ui.css?v=20260731" />
   <link rel="stylesheet" href="/static/dashboard-v2.css?v=20260705b" />
-  <link rel="stylesheet" href="/static/tinglish-vk-realty/vk-realty-dashboard.css?v=20261215a" />
+  <link rel="stylesheet" href="/static/tinglish-vk-realty/vk-realty-dashboard.css?v=20261215b" />
   <link rel="stylesheet" href="/static/tinglish-vk-realty/vk-realty-organisation.css?v=20260704" />
   <link rel="stylesheet" href="/static/apple-grade.css?v=20260702" />
   <style>
@@ -194,7 +194,26 @@
     </div>
   </div>
 
+  <div id="crm-demo-audio-sink" hidden aria-hidden="true"></div>
+
+  <div class="vk-cmd-overlay" id="live-call-modal" hidden role="dialog" aria-modal="true" aria-labelledby="live-call-title">
+    <div class="vk-cmd-box vk-livecall-modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          <div class="vk-livecall-avatar" aria-hidden="true">🎙</div>
+          <div style="min-width:0">
+            <span class="section-label">In-Dashboard Browser Voice Call</span>
+            <h3 id="live-call-title" style="margin:2px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Voicely AI Employee</h3>
+          </div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="live-call-close">Close</button>
+      </div>
+      <div id="live-call-body"></div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js" defer></script>
   <script src="/static/vendor/lucide/lucide.min.js"></script>
-  <script type="module" src="/static/client-crm/client-crm.js?v=20261215a"></script>
+  <script type="module" src="/static/client-crm/client-crm.js?v=20261215b"></script>
 </body>
 </html>
