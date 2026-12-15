@@ -6,11 +6,20 @@ import threading
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 
+from backend.supabase_store import get_saas_supabase, rows as sb_rows
 from backend.tenancy import require_org_context, require_org_roles
 from tenancy import AuthContext
+
+
+def _is_uuid(val: str) -> bool:
+    try:
+        uuid.UUID(str(val))
+        return True
+    except Exception:
+        return False
 
 
 class CampaignEngineStore:
@@ -108,7 +117,64 @@ class CampaignEngineStore:
         }
         with self._lock:
             self._campaigns[cid] = camp
+        self.sync_campaign_to_db(camp)
         return dict(camp)
+
+    def sync_campaign_to_db(self, camp: dict[str, Any]) -> None:
+        sb = get_saas_supabase()
+        if not sb or not _is_uuid(camp.get("org_id", "")) or not _is_uuid(camp.get("id", "")):
+            return
+        try:
+            raw_status = str(camp.get("status") or "draft")
+            db_status = "cancelled" if raw_status == "canceled" else (raw_status if raw_status in {"draft", "running", "paused", "completed", "cancelled"} else "draft")
+            contacts = camp.get("contacts") or []
+            row = {
+                "id": camp["id"],
+                "org_id": camp["org_id"],
+                "name": camp.get("name", ""),
+                "agent_id": camp["agent_id"] if _is_uuid(str(camp.get("agent_id") or "")) else None,
+                "status": db_status,
+                "max_concurrent": int(camp.get("concurrency") or 1),
+                "window_start": str(camp.get("calling_hours_start") or "09:00"),
+                "window_end": str(camp.get("calling_hours_end") or "20:00"),
+                "timezone": str(camp.get("timezone") or "Asia/Kolkata"),
+                "total_numbers": len(contacts),
+                "dispatched": sum(1 for c in contacts if int(c.get("attempts") or 0) > 0),
+                "succeeded": sum(1 for c in contacts if c.get("status") == "completed"),
+                "failed": sum(1 for c in contacts if c.get("status") == "failed"),
+                "metadata": {
+                    "phone_number_id": camp.get("phone_number_id", ""),
+                    "retry_attempts": camp.get("retry_attempts", 2),
+                    "retry_delay_minutes": camp.get("retry_delay_minutes", 30),
+                    "voicemail_behavior": camp.get("voicemail_behavior", "hangup"),
+                    "max_spend_limit": camp.get("max_spend_limit"),
+                    "spent_amount": camp.get("spent_amount", "0.00"),
+                    "reserved_amount": camp.get("reserved_amount", "0.00"),
+                    "audit_log": camp.get("audit_log", [])[-20:],
+                },
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            sb.table("outbound_campaigns").upsert(row, on_conflict="id").execute()
+            if contacts:
+                contact_rows = [
+                    {
+                        "id": ct["id"],
+                        "org_id": camp["org_id"],
+                        "campaign_id": camp["id"],
+                        "phone": ct["phone"],
+                        "name": ct.get("name", ""),
+                        "variables": ct.get("variables") or {},
+                        "status": ct["status"] if ct["status"] in {"pending", "queued", "dialing", "completed", "failed", "dnc_skipped"} else "pending",
+                        "attempts": int(ct.get("attempts") or 0),
+                        "call_id": ct.get("call_id"),
+                    }
+                    for ct in contacts
+                    if _is_uuid(str(ct.get("id") or ""))
+                ]
+                if contact_rows:
+                    sb.table("campaign_contacts").upsert(contact_rows, on_conflict="id").execute()
+        except Exception:
+            pass
 
     def validate_campaign(self, org_id: str, campaign_id: str) -> tuple[bool, list[str]]:
         from backend.billing import billing_store
@@ -131,11 +197,53 @@ class CampaignEngineStore:
             reasons.append("No eligible non-DNC leads remain in campaign audience")
         return len(reasons) == 0, reasons
 
+    def _hydrate_org(self, org_id: str) -> None:
+        sb = get_saas_supabase()
+        if not sb or not _is_uuid(org_id):
+            return
+        try:
+            res = sb.table("outbound_campaigns").select("*").eq("org_id", org_id).order("created_at", desc=True).limit(100).execute()
+            for r in sb_rows(res):
+                cid = str(r["id"])
+                with self._lock:
+                    if cid in self._campaigns:
+                        continue
+                c_res = sb.table("campaign_contacts").select("*").eq("org_id", org_id).eq("campaign_id", cid).execute()
+                meta = r.get("metadata") or {}
+                camp = {
+                    "id": cid,
+                    "org_id": str(r["org_id"]),
+                    "name": str(r.get("name") or ""),
+                    "agent_id": str(r.get("agent_id") or ""),
+                    "phone_number_id": str(meta.get("phone_number_id") or ""),
+                    "status": "canceled" if r.get("status") == "cancelled" else str(r.get("status") or "draft"),
+                    "concurrency": int(r.get("max_concurrent") or 1),
+                    "calling_hours_start": str(r.get("window_start") or "09:00"),
+                    "calling_hours_end": str(r.get("window_end") or "20:00"),
+                    "timezone": str(r.get("timezone") or "Asia/Kolkata"),
+                    "retry_attempts": int(meta.get("retry_attempts") or 2),
+                    "retry_delay_minutes": int(meta.get("retry_delay_minutes") or 30),
+                    "voicemail_behavior": str(meta.get("voicemail_behavior") or "hangup"),
+                    "max_spend_limit": meta.get("max_spend_limit"),
+                    "spent_amount": str(meta.get("spent_amount") or "0.00"),
+                    "reserved_amount": str(meta.get("reserved_amount") or "0.00"),
+                    "contacts": sb_rows(c_res),
+                    "eligible_count": sum(1 for ct in sb_rows(c_res) if ct.get("status") == "pending"),
+                    "audit_log": list(meta.get("audit_log") or []),
+                    "created_at": str(r.get("created_at") or ""),
+                }
+                with self._lock:
+                    self._campaigns[cid] = camp
+        except Exception:
+            pass
+
     def list_campaigns(self, org_id: str) -> list[dict[str, Any]]:
+        self._hydrate_org(org_id)
         with self._lock:
             return [dict(c) for c in self._campaigns.values() if c["org_id"] == org_id]
 
     def transition(self, org_id: str, campaign_id: str, new_status: str, *, actor: str = "", force_validate: bool = False) -> dict[str, Any] | None:
+        self._hydrate_org(org_id)
         if new_status not in {"draft", "validating", "scheduled", "running", "paused", "canceled", "completed", "failed"}:
             raise ValueError(f"Invalid status '{new_status}'")
         if force_validate and new_status == "running":
@@ -150,7 +258,9 @@ class CampaignEngineStore:
             c.setdefault("audit_log", []).append(
                 {"action": f"status->{new_status}", "actor": actor, "at": datetime.now(timezone.utc).isoformat()}
             )
-            return dict(c)
+            snapshot = dict(c)
+        self.sync_campaign_to_db(snapshot)
+        return snapshot
 
 
 campaign_engine_store = CampaignEngineStore()
@@ -176,6 +286,12 @@ class CreateCampaignBody(BaseModel):
 class TransitionBody(BaseModel):
     status: str
     validate_first: bool = False
+    auto_dispatch: bool = False
+
+
+class RunBatchBody(BaseModel):
+    batch_size: int = 5
+    respect_window: bool = True
 
 
 class DncBody(BaseModel):
@@ -261,11 +377,13 @@ async def emergency_stop_campaign_route(
 async def transition_campaign_route(
     campaign_id: str,
     body: TransitionBody,
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(require_org_roles({"owner", "admin", "member"})),
 ):
+    org_id = str(ctx.org_id or "")
     try:
         camp = campaign_engine_store.transition(
-            str(ctx.org_id or ""),
+            org_id,
             campaign_id,
             body.status,
             actor=ctx.email,
@@ -275,4 +393,26 @@ async def transition_campaign_route(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not camp:
         raise HTTPException(status_code=404, detail="Campaign not found")
+    if body.status == "running" and body.auto_dispatch:
+        from workers.campaign_worker import run_campaign_dispatch
+
+        background_tasks.add_task(run_campaign_dispatch, org_id, campaign_id, batch_size=camp.get("concurrency") or 1)
     return {"campaign": camp}
+
+
+@router.post("/{campaign_id}/run-batch")
+async def run_campaign_batch_route(
+    campaign_id: str,
+    body: RunBatchBody,
+    ctx: AuthContext = Depends(require_org_roles({"owner", "admin", "member"})),
+):
+    from workers.campaign_worker import run_campaign_dispatch
+
+    org_id = str(ctx.org_id or "")
+    result = run_campaign_dispatch(
+        org_id,
+        campaign_id,
+        batch_size=max(1, min(body.batch_size, 25)),
+        respect_window=body.respect_window,
+    )
+    return {"result": result, "campaign_id": campaign_id}

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -17,7 +19,7 @@ from secrets_manager import get_secret
 
 from org_portal import parse_org_metadata
 from tenancy import DEFAULT_ORG_ID
-from backend.supabase_store import sync_org_and_user
+from backend.supabase_store import sync_org_and_user, sync_orgs_and_users_batch
 
 logger = logging.getLogger("org_store")
 
@@ -25,6 +27,10 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 TENANCY_DB = DATA_DIR / "tenancy.db"
 
 ROLES = frozenset({"owner", "admin", "member", "viewer"})
+_INIT_LOCK = threading.Lock()
+_INITIALIZED_DBS: set[str] = set()
+_BOOTSTRAP_LOCK = threading.Lock()
+_BOOTSTRAPPED_KEYS: set[tuple[str, str, str]] = set()
 
 
 def _utc_now() -> str:
@@ -54,53 +60,58 @@ def _conn():
 
 
 def init_db() -> None:
-    with _conn() as conn:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS organizations (
-                id          TEXT PRIMARY KEY,
-                name        TEXT NOT NULL,
-                slug        TEXT NOT NULL UNIQUE,
-                status      TEXT NOT NULL DEFAULT 'active',
-                metadata    TEXT NOT NULL DEFAULT '{}',
-                created_at  TEXT NOT NULL,
-                updated_at  TEXT NOT NULL
-            );
+    db_key = str(TENANCY_DB)
+    with _INIT_LOCK:
+        if db_key in _INITIALIZED_DBS and Path(TENANCY_DB).exists():
+            return
+        with _conn() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS organizations (
+                    id          TEXT PRIMARY KEY,
+                    name        TEXT NOT NULL,
+                    slug        TEXT NOT NULL UNIQUE,
+                    status      TEXT NOT NULL DEFAULT 'active',
+                    metadata    TEXT NOT NULL DEFAULT '{}',
+                    created_at  TEXT NOT NULL,
+                    updated_at  TEXT NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS users (
-                id              TEXT PRIMARY KEY,
-                email           TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                password_hash   TEXT NOT NULL,
-                display_name    TEXT NOT NULL DEFAULT '',
-                is_superadmin   INTEGER NOT NULL DEFAULT 0,
-                created_at      TEXT NOT NULL,
-                updated_at      TEXT NOT NULL
-            );
+                CREATE TABLE IF NOT EXISTS users (
+                    id              TEXT PRIMARY KEY,
+                    email           TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    password_hash   TEXT NOT NULL,
+                    display_name    TEXT NOT NULL DEFAULT '',
+                    is_superadmin   INTEGER NOT NULL DEFAULT 0,
+                    created_at      TEXT NOT NULL,
+                    updated_at      TEXT NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS memberships (
-                id          TEXT PRIMARY KEY,
-                user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                org_id      TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-                role        TEXT NOT NULL DEFAULT 'member',
-                created_at  TEXT NOT NULL,
-                updated_at  TEXT NOT NULL,
-                UNIQUE (user_id, org_id)
-            );
+                CREATE TABLE IF NOT EXISTS memberships (
+                    id          TEXT PRIMARY KEY,
+                    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    org_id      TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+                    role        TEXT NOT NULL DEFAULT 'member',
+                    created_at  TEXT NOT NULL,
+                    updated_at  TEXT NOT NULL,
+                    UNIQUE (user_id, org_id)
+                );
 
-            CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id);
-            CREATE INDEX IF NOT EXISTS idx_memberships_org ON memberships(org_id);
-            """
-        )
-        try:
-            conn.execute(
-                "ALTER TABLE organizations ADD COLUMN parent_org_id TEXT "
-                "REFERENCES organizations(id) ON DELETE SET NULL"
+                CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id);
+                CREATE INDEX IF NOT EXISTS idx_memberships_org ON memberships(org_id);
+                """
             )
-        except sqlite3.OperationalError:
-            pass
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_organizations_parent ON organizations(parent_org_id)"
-        )
+            try:
+                conn.execute(
+                    "ALTER TABLE organizations ADD COLUMN parent_org_id TEXT "
+                    "REFERENCES organizations(id) ON DELETE SET NULL"
+                )
+            except sqlite3.OperationalError:
+                pass
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_organizations_parent ON organizations(parent_org_id)"
+            )
+        _INITIALIZED_DBS.add(db_key)
 
 
 def _row_to_org(row: sqlite3.Row) -> dict:
@@ -157,75 +168,80 @@ def verify_password(password: str, password_hash: str) -> bool:
 
 
 def ensure_bootstrap() -> None:
-    """Create default org and env-based superadmin on first run."""
+    """Create default org and env-based superadmin once per store lifecycle."""
     init_db()
-    now = _utc_now()
-    env_user = (get_secret("dashboard_username") or "admin").strip()
-    env_pass = get_secret("dashboard_password") or "change-me-now"
-    email = env_user if "@" in env_user else f"{env_user}@local.voicely"
+    cache_key = (
+        str(TENANCY_DB),
+        os.environ.get("SAAS_STORAGE_BACKEND", "memory").strip().lower(),
+        os.environ.get("PYTEST_CURRENT_TEST", ""),
+    )
+    with _BOOTSTRAP_LOCK:
+        if cache_key in _BOOTSTRAPPED_KEYS:
+            return
 
-    with _conn() as conn:
-        org = conn.execute(
-            "SELECT id FROM organizations WHERE id = ?", (DEFAULT_ORG_ID,)
-        ).fetchone()
-        if not org:
-            conn.execute(
-                """
-                INSERT INTO organizations (id, name, slug, status, metadata, created_at, updated_at)
-                VALUES (?, ?, ?, 'active', '{}', ?, ?)
-                """,
-                (DEFAULT_ORG_ID, "Default Workspace", "default", now, now),
-            )
-            logger.info("Created default organisation %s", DEFAULT_ORG_ID)
+        now = _utc_now()
+        env_user = (get_secret("dashboard_username") or "admin").strip()
+        env_pass = get_secret("dashboard_password") or "change-me-now"
+        email = env_user if "@" in env_user else f"{env_user}@local.voicely"
 
-        user = conn.execute(
-            "SELECT id, password_hash FROM users WHERE email = ? COLLATE NOCASE",
-            (email,),
-        ).fetchone()
-        if not user:
-            user_id = str(uuid.uuid4())
-            conn.execute(
-                """
-                INSERT INTO users (id, email, password_hash, display_name, is_superadmin, created_at, updated_at)
-                VALUES (?, ?, ?, ?, 1, ?, ?)
-                """,
-                (user_id, email, hash_password(env_pass), env_user, now, now),
-            )
-            conn.execute(
-                """
-                INSERT INTO memberships (id, user_id, org_id, role, created_at, updated_at)
-                VALUES (?, ?, ?, 'owner', ?, ?)
-                """,
-                (str(uuid.uuid4()), user_id, DEFAULT_ORG_ID, now, now),
-            )
-            logger.info("Bootstrapped superadmin %s", email)
-        else:
-            membership = conn.execute(
-                "SELECT id FROM memberships WHERE user_id = ? AND org_id = ?",
-                (user["id"], DEFAULT_ORG_ID),
+        with _conn() as conn:
+            org = conn.execute(
+                "SELECT id FROM organizations WHERE id = ?", (DEFAULT_ORG_ID,)
             ).fetchone()
-            if not membership:
+            if not org:
+                conn.execute(
+                    """
+                    INSERT INTO organizations (id, name, slug, status, metadata, created_at, updated_at)
+                    VALUES (?, ?, ?, 'active', '{}', ?, ?)
+                    """,
+                    (DEFAULT_ORG_ID, "Default Workspace", "default", now, now),
+                )
+                logger.info("Created default organisation %s", DEFAULT_ORG_ID)
+
+            user = conn.execute(
+                "SELECT id, password_hash FROM users WHERE email = ? COLLATE NOCASE",
+                (email,),
+            ).fetchone()
+            if not user:
+                user_id = str(uuid.uuid4())
+                conn.execute(
+                    """
+                    INSERT INTO users (id, email, password_hash, display_name, is_superadmin, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    (user_id, email, hash_password(env_pass), env_user, now, now),
+                )
                 conn.execute(
                     """
                     INSERT INTO memberships (id, user_id, org_id, role, created_at, updated_at)
                     VALUES (?, ?, ?, 'owner', ?, ?)
                     """,
-                    (str(uuid.uuid4()), user["id"], DEFAULT_ORG_ID, now, now),
+                    (str(uuid.uuid4()), user_id, DEFAULT_ORG_ID, now, now),
                 )
+                logger.info("Bootstrapped superadmin %s", email)
+            else:
+                membership = conn.execute(
+                    "SELECT id FROM memberships WHERE user_id = ? AND org_id = ?",
+                    (user["id"], DEFAULT_ORG_ID),
+                ).fetchone()
+                if not membership:
+                    conn.execute(
+                        """
+                        INSERT INTO memberships (id, user_id, org_id, role, created_at, updated_at)
+                        VALUES (?, ?, ?, 'owner', ?, ?)
+                        """,
+                        (str(uuid.uuid4()), user["id"], DEFAULT_ORG_ID, now, now),
+                    )
 
-    # Keep the local-compatible auth flow FK-safe for Supabase-backed SaaS data.
-    bootstrap_user = get_user_by_email(email)
-    bootstrap_org = get_organization(DEFAULT_ORG_ID)
-    if bootstrap_user and bootstrap_org:
-        sync_org_and_user(bootstrap_org, bootstrap_user, "owner")
-
-    # Backfill any local-compatible organizations created before Supabase mode
-    # was enabled, so existing sessions remain FK-safe after the cutover.
-    for local_org in list_organizations(include_all=True):
-        for member in list_org_members(local_org["id"]):
-            local_user = get_user_by_id(member["id"])
-            if local_user:
-                sync_org_and_user(local_org, local_user, member.get("role", "member"))
+            # Single batched FK-safe backfill for Supabase mode instead of N*M round-trips.
+            org_rows = [_row_to_org(r) for r in conn.execute("SELECT * FROM organizations").fetchall()]
+            user_rows = [_row_to_user(r, include_hash=True) for r in conn.execute("SELECT * FROM users").fetchall()]
+            mem_rows = [
+                {"org_id": r["org_id"], "user_id": r["user_id"], "role": r["role"]}
+                for r in conn.execute("SELECT org_id, user_id, role FROM memberships").fetchall()
+            ]
+        sync_orgs_and_users_batch(org_rows, user_rows, mem_rows)
+        _BOOTSTRAPPED_KEYS.add(cache_key)
 
 
 def get_user_by_email(email: str) -> dict | None:

@@ -186,7 +186,7 @@ def _require_org_admin(ctx: AuthContext, org_id: str) -> None:
 
 
 @router.post("/auth/register")
-async def api_register(body: RegisterBody):
+def api_register(body: RegisterBody):
     import os
     # SECURITY: Prevent unauthorized public self-registration in production
     allow_reg = os.getenv("ALLOW_PUBLIC_REGISTRATION", "false").lower() in ("true", "1", "yes")
@@ -236,7 +236,7 @@ async def api_register(body: RegisterBody):
 
 
 @router.post("/auth/switch-org")
-async def api_switch_org(body: SwitchOrgBody, ctx: AuthContext = Depends(require_auth_context)):
+def api_switch_org(body: SwitchOrgBody, ctx: AuthContext = Depends(require_auth_context)):
     ensure_bootstrap()
     user = None
     from org_store import get_user_by_id
@@ -282,13 +282,13 @@ async def api_switch_org(body: SwitchOrgBody, ctx: AuthContext = Depends(require
 
 
 @router.get("/auth/me")
-async def api_auth_me(ctx: AuthContext = Depends(require_auth_context)):
+def api_auth_me(ctx: AuthContext = Depends(require_auth_context)):
     ensure_bootstrap()
     return _auth_me_payload(ctx)
 
 
 @router.get("/organizations")
-async def api_list_organizations(ctx: AuthContext = Depends(require_auth_context)):
+def api_list_organizations(ctx: AuthContext = Depends(require_auth_context)):
     ensure_bootstrap()
     if ctx.is_superadmin:
         orgs = list_organizations(include_all=True)
@@ -299,7 +299,7 @@ async def api_list_organizations(ctx: AuthContext = Depends(require_auth_context
 
 
 @router.get("/portal/features")
-async def api_portal_features():
+def api_portal_features():
     return {"features": PORTAL_FEATURES}
 
 
@@ -312,7 +312,7 @@ def _can_access_org(ctx: AuthContext, org_id: str) -> bool:
 
 
 @router.get("/organizations/{org_id}/workspaces")
-async def api_list_workspaces(org_id: str, ctx: AuthContext = Depends(require_auth_context)):
+def api_list_workspaces(org_id: str, ctx: AuthContext = Depends(require_auth_context)):
     ensure_bootstrap()
     if not _can_access_org(ctx, org_id):
         raise HTTPException(status_code=403, detail="Access denied")
@@ -324,7 +324,7 @@ async def api_list_workspaces(org_id: str, ctx: AuthContext = Depends(require_au
 
 
 @router.post("/organizations/{org_id}/workspaces")
-async def api_create_workspace(
+def api_create_workspace(
     org_id: str,
     body: CreateWorkspaceBody,
     ctx: AuthContext = Depends(require_auth_context),
@@ -351,7 +351,7 @@ async def api_create_workspace(
 
 
 @router.patch("/organizations/{org_id}/workspaces/{workspace_id}")
-async def api_update_workspace(
+def api_update_workspace(
     org_id: str,
     workspace_id: str,
     body: UpdateWorkspaceFeaturesBody,
@@ -372,7 +372,7 @@ async def api_update_workspace(
 
 
 @router.post("/organizations")
-async def api_create_organization(body: CreateOrgBody, ctx: AuthContext = Depends(require_auth_context)):
+def api_create_organization(body: CreateOrgBody, ctx: AuthContext = Depends(require_auth_context)):
     ensure_bootstrap()
     if not ctx.is_superadmin:
         raise HTTPException(status_code=403, detail="Platform admin required to create clients")
@@ -382,7 +382,7 @@ async def api_create_organization(body: CreateOrgBody, ctx: AuthContext = Depend
 
 
 @router.get("/organizations/{org_id}")
-async def api_get_organization(org_id: str, ctx: AuthContext = Depends(require_auth_context)):
+def api_get_organization(org_id: str, ctx: AuthContext = Depends(require_auth_context)):
     ensure_bootstrap()
     org = get_organization(org_id)
     if not org:
@@ -396,7 +396,7 @@ async def api_get_organization(org_id: str, ctx: AuthContext = Depends(require_a
 
 
 @router.patch("/organizations/{org_id}")
-async def api_update_organization(
+def api_update_organization(
     org_id: str,
     body: UpdateOrgBody,
     ctx: AuthContext = Depends(require_auth_context),
@@ -411,7 +411,7 @@ async def api_update_organization(
 
 
 @router.get("/organizations/{org_id}/members")
-async def api_list_members(org_id: str, ctx: AuthContext = Depends(require_auth_context)):
+def api_list_members(org_id: str, ctx: AuthContext = Depends(require_auth_context)):
     ensure_bootstrap()
     if not ctx.is_superadmin and ctx.org_id != org_id:
         raise HTTPException(status_code=403, detail="Access denied")
@@ -419,7 +419,7 @@ async def api_list_members(org_id: str, ctx: AuthContext = Depends(require_auth_
 
 
 @router.post("/organizations/{org_id}/members")
-async def api_add_member(
+def api_add_member(
     org_id: str,
     body: AddMemberBody,
     ctx: AuthContext = Depends(require_auth_context),
@@ -442,7 +442,7 @@ async def api_add_member(
 
 
 @router.patch("/organizations/{org_id}/members/{user_id}")
-async def api_update_member(
+def api_update_member(
     org_id: str,
     user_id: str,
     body: UpdateMemberRoleBody,
@@ -458,7 +458,7 @@ async def api_update_member(
 
 
 @router.delete("/organizations/{org_id}/members/{user_id}")
-async def api_remove_member(
+def api_remove_member(
     org_id: str,
     user_id: str,
     ctx: AuthContext = Depends(require_auth_context),
@@ -573,7 +573,7 @@ class OtpLoginVerifyBody(BaseModel):
 
 
 @router.post("/auth/forgot-password/request")
-async def api_forgot_password_request(body: ForgotPasswordRequestBody):
+def api_forgot_password_request(body: ForgotPasswordRequestBody):
     ensure_bootstrap()
     from otp_service import create_and_send_otp
 
@@ -591,7 +591,7 @@ async def api_forgot_password_request(body: ForgotPasswordRequestBody):
 
 
 @router.post("/auth/forgot-password/reset")
-async def api_forgot_password_reset(body: ForgotPasswordResetBody):
+def api_forgot_password_reset(body: ForgotPasswordResetBody):
     ensure_bootstrap()
     from backend.auth import session_manager
     from backend.security import auth_rate_limiter
@@ -617,7 +617,7 @@ async def api_forgot_password_reset(body: ForgotPasswordResetBody):
 
 
 @router.post("/auth/otp-login/request")
-async def api_otp_login_request(body: OtpLoginRequestBody):
+def api_otp_login_request(body: OtpLoginRequestBody):
     ensure_bootstrap()
     from otp_service import create_and_send_otp
 
@@ -635,7 +635,7 @@ async def api_otp_login_request(body: OtpLoginRequestBody):
 
 
 @router.post("/auth/otp-login/verify")
-async def api_otp_login_verify(body: OtpLoginVerifyBody):
+def api_otp_login_verify(body: OtpLoginVerifyBody):
     ensure_bootstrap()
     from backend.auth import session_manager
     from backend.security import auth_rate_limiter

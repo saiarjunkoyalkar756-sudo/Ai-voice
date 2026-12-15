@@ -1553,6 +1553,22 @@ class VoiceAgentAssistant(Agent):
             strict=False,
         )
         final_instructions = compiled.text
+        try:
+            rag_org_id = str(live_config_loaded.get("org_id") or "").strip()
+            rag_agent_id = str(live_config_loaded.get("agent_id") or "").strip() or None
+            if rag_org_id:
+                from backend.knowledge import knowledge_store
+
+                grounding = knowledge_store.build_agent_grounding_block(
+                    rag_org_id,
+                    rag_agent_id,
+                    query=str(live_config_loaded.get("purpose") or live_config_loaded.get("agent_name") or ""),
+                    limit=5,
+                )
+                if grounding.get("grounding_available") and grounding.get("prompt_block"):
+                    final_instructions = f"{final_instructions}\n\n{grounding['prompt_block']}"
+        except Exception as rag_exc:
+            logger.debug("[RAG] Optional tenant KB enrichment skipped: %s", rag_exc)
         logger.info(
             "[PROMPT] Compiled static prompt: %d tokens (budget: %d, hash: %s)",
             compiled.token_count,

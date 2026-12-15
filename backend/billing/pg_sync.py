@@ -3,12 +3,17 @@ from __future__ import annotations
 
 from decimal import Decimal
 import json
+import logging
 import os
+import time
 import uuid
 from typing import Any
 
 from backend.billing.models import quantize_money, to_decimal
 from backend.supabase_store import get_saas_supabase
+
+logger = logging.getLogger("voicely.billing.pg_sync")
+_PG_COOLDOWN_UNTIL = 0.0
 
 
 def pg_dsn() -> str | None:
@@ -27,12 +32,18 @@ def _is_uuid(val: str | None) -> bool:
 
 
 def _connect():
+    global _PG_COOLDOWN_UNTIL
     dsn = pg_dsn()
-    if not dsn:
+    if not dsn or time.monotonic() < _PG_COOLDOWN_UNTIL:
         return None
-    import psycopg2  # type: ignore
+    try:
+        import psycopg2  # type: ignore
 
-    return psycopg2.connect(dsn)
+        return psycopg2.connect(dsn, connect_timeout=2)
+    except Exception as exc:
+        _PG_COOLDOWN_UNTIL = time.monotonic() + 60.0
+        logger.warning("Direct PG billing sync unavailable (%s); falling back cleanly for 60s", exc)
+        return None
 
 
 def _ensure_wallet_row(cur: Any, org_id: str, currency: str = "INR") -> tuple[str, Decimal, Decimal, Decimal]:

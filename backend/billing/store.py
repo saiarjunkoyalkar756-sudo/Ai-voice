@@ -1068,7 +1068,11 @@ class BillingStore:
                 description=(
                     f"Voicely {tx['plan_code'].title()} Subscription"
                     if tx["transaction_type"] == "subscription"
-                    else "Voicely Wallet Credit Top-Up"
+                    else (
+                        f"Sarvam DID Pool Purchase ({tx.get('provider_metadata', {}).get('e164_number', 'DID')})"
+                        if tx["transaction_type"] == "pool_number_purchase"
+                        else "Voicely Wallet Credit Top-Up"
+                    )
                 ),
             )
 
@@ -1101,15 +1105,93 @@ class BillingStore:
                     reference_id=tx["id"],
                     idempotency_key=f"topup_{tx['id']}",
                     created_by=actor_ref,
-                    description=f"Wallet credit top-up via {tx['provider']}",
+                    description=(
+                        f"Razorpay payment for DID purchase via {tx['provider']}"
+                        if tx["transaction_type"] == "pool_number_purchase"
+                        else f"Wallet credit top-up via {tx['provider']}"
+                    ),
                     provider_metadata={"provider": tx["provider"], "masked_id": _mask_provider_id(provider_payment_id)},
                 )
-        return {
+        claimed_number = None
+        pool_claim_error = None
+        if tx["transaction_type"] == "pool_number_purchase":
+            meta = dict(tx.get("provider_metadata") or {})
+            pool_num_id = str(meta.get("pool_number_id") or "")
+            assigned_agent = meta.get("assigned_agent_id")
+            if pool_num_id:
+                from backend.telephony import phone_number_store
+
+                try:
+                    claimed_number = phone_number_store.claim_pool_number(
+                        pool_num_id,
+                        org_id,
+                        assigned_agent_id=assigned_agent,
+                    )
+                    with self._org_lock(org_id):
+                        w = self._ensure_wallet_locked(org_id)
+                        b_bal = quantize_money(w["available_balance"])
+                        a_bal = quantize_money(b_bal - amt)
+                        w["available_balance"] = a_bal
+                        w["updated_at"] = _utc_iso()
+                        self._append_ledger_locked(
+                            org_id=org_id,
+                            entry_type="number_purchase",
+                            amount=-amt,
+                            currency=cur,
+                            balance_before=b_bal,
+                            balance_after=a_bal,
+                            reference_type="phone_number",
+                            reference_id=claimed_number["e164_number"],
+                            idempotency_key=f"poolchg_{tx['id']}",
+                            created_by=actor_ref,
+                            description=f"Purchased pool DID {claimed_number['e164_number']} (₹{dec_str(amt)}/mo flat)",
+                        )
+                        chg_id = str(uuid.uuid4())
+                        self._number_charges[chg_id] = {
+                            "id": chg_id,
+                            "org_id": org_id,
+                            "phone_number_id": claimed_number["id"],
+                            "e164_number": claimed_number["e164_number"],
+                            "provider": claimed_number.get("provider", "sarvam_vobiz"),
+                            "charge_type": "purchase",
+                            "setup_amount": "0.00",
+                            "rental_amount": dec_str(amt),
+                            "tax_amount": "0.00",
+                            "total_amount": dec_str(amt),
+                            "currency": cur,
+                            "status": "completed",
+                            "provider_order_id": str(tx.get("provider_order_id") or ""),
+                            "idempotency_key": f"poolchg_{tx['id']}",
+                            "created_at": _utc_iso(),
+                        }
+                    self.log_audit(
+                        org_id=org_id,
+                        actor_user_id="",
+                        actor_email=actor_ref,
+                        actor_role="owner",
+                        action="number.pool_purchased",
+                        target_type="phone_number",
+                        target_id=claimed_number["e164_number"],
+                        details={"total_amount": dec_str(amt), "currency": cur, "payment_via": tx["provider"]},
+                    )
+                except ValueError as exc:
+                    pool_claim_error = (
+                        f"{exc}. ₹{dec_str(amt)} was safely credited to your Wallet so you can pick another number."
+                    )
+        out_res: dict[str, Any] = {
             "transaction": dict(tx),
             "invoice": invoice,
             "ledger_entry": ledger_entry,
+            "wallet": self.get_wallet(org_id),
             "duplicate": False,
         }
+        if claimed_number is not None:
+            out_res["number"] = claimed_number
+            out_res["purchased"] = True
+        if pool_claim_error:
+            out_res["pool_claim_error"] = pool_claim_error
+            out_res["purchased"] = False
+        return out_res
 
     def verify_client_payment(self, org_id: str, body: dict[str, Any], actor: dict[str, str]) -> dict[str, Any]:
         provider_name = str(body.get("provider") or "").lower()
@@ -2102,6 +2184,173 @@ class BillingStore:
             details={"provider": provider, "total_amount": dec_str(total_amt), "currency": cur},
         )
         return {"number": prov_res.get("number"), "charge": num_charge, "wallet": self.get_wallet(org_id)}
+
+    def purchase_pool_number(
+        self,
+        org_id: str,
+        *,
+        number_id: str,
+        assigned_agent_id: str | None,
+        payment_mode: str,
+        confirmed: bool,
+        idempotency_key: str | None,
+        actor: dict[str, str],
+    ) -> dict[str, Any]:
+        from backend.telephony import phone_number_store
+
+        if not confirmed:
+            raise BillingError("Explicit confirmation is required before purchasing a phone number", status_code=400, code="confirmation_required")
+
+        pool_num = phone_number_store.get_pool_number(number_id)
+        if not pool_num:
+            raise BillingError("Pool phone number not found", status_code=404, code="pool_number_not_found")
+        if not pool_num.get("available_for_purchase"):
+            raise BillingError("This phone number has already been purchased", status_code=409, code="pool_number_unavailable")
+
+        # Authoritative tax-inclusive flat ₹549/mo price (never trust frontend price)
+        price_amt = quantize_display(pool_num.get("pool_price_inr") or "549.00")
+        cur = "INR"
+        idem = idempotency_key or f"pool_{org_id[:8]}_{number_id[:8]}_{uuid.uuid4().hex[:8]}"
+
+        use_wallet = False
+        if payment_mode != "razorpay":
+            with self._org_lock(org_id):
+                w = self._ensure_wallet_locked(org_id)
+                avail = quantize_money(w["available_balance"])
+                if avail + quantize_money(w["credit_limit"]) >= price_amt:
+                    w["available_balance"] = quantize_money(avail - price_amt)
+                    w["reserved_balance"] = quantize_money(w["reserved_balance"] + price_amt)
+                    w["updated_at"] = _utc_iso()
+                    use_wallet = True
+
+        if use_wallet:
+            try:
+                claimed = phone_number_store.claim_pool_number(
+                    number_id,
+                    org_id,
+                    assigned_agent_id=assigned_agent_id,
+                )
+            except ValueError as exc:
+                with self._org_lock(org_id):
+                    w = self._ensure_wallet_locked(org_id)
+                    w["available_balance"] = quantize_money(w["available_balance"] + price_amt)
+                    w["reserved_balance"] = quantize_money(max(Decimal("0"), w["reserved_balance"] - price_amt))
+                    w["updated_at"] = _utc_iso()
+                raise BillingError(str(exc), status_code=409, code="pool_claim_conflict") from exc
+
+            charge_id = str(uuid.uuid4())
+            with self._org_lock(org_id):
+                w = self._ensure_wallet_locked(org_id)
+                before = quantize_money(w["available_balance"] + price_amt)
+                after = quantize_money(w["available_balance"])
+                w["reserved_balance"] = quantize_money(max(Decimal("0"), w["reserved_balance"] - price_amt))
+                w["updated_at"] = _utc_iso()
+                self._append_ledger_locked(
+                    org_id=org_id,
+                    entry_type="number_purchase",
+                    amount=-price_amt,
+                    currency=cur,
+                    balance_before=before,
+                    balance_after=after,
+                    reference_type="phone_number",
+                    reference_id=claimed["e164_number"],
+                    idempotency_key=f"poolchg_{idem}",
+                    created_by=actor.get("email", ""),
+                    description=f"Purchased Voicely pool number {claimed['e164_number']} (₹{dec_str(price_amt)}/mo flat)",
+                )
+                num_charge = {
+                    "id": charge_id,
+                    "org_id": org_id,
+                    "phone_number_id": claimed["id"],
+                    "e164_number": claimed["e164_number"],
+                    "provider": claimed.get("provider", "sarvam_vobiz"),
+                    "charge_type": "purchase",
+                    "setup_amount": "0.00",
+                    "rental_amount": dec_str(price_amt),
+                    "tax_amount": "0.00",
+                    "total_amount": dec_str(price_amt),
+                    "currency": cur,
+                    "status": "completed",
+                    "provider_order_id": "",
+                    "idempotency_key": idem,
+                    "created_at": _utc_iso(),
+                }
+                self._number_charges[charge_id] = num_charge
+
+            self.log_audit(
+                org_id=org_id,
+                actor_user_id=actor.get("user_id", ""),
+                actor_email=actor.get("email", ""),
+                actor_role=actor.get("role", ""),
+                action="number.pool_purchased",
+                target_type="phone_number",
+                target_id=claimed["e164_number"],
+                details={"total_amount": dec_str(price_amt), "currency": cur, "payment_via": "wallet"},
+            )
+            return {
+                "mode": "wallet",
+                "purchased": True,
+                "number": claimed,
+                "charge": num_charge,
+                "wallet": self.get_wallet(org_id),
+            }
+
+        gw = self.get_provider("razorpay")
+        if not gw.is_configured():
+            raise BillingError(
+                f"Insufficient wallet balance (₹{dec_str(price_amt)} required). Add credits or configure Razorpay checkout.",
+                status_code=402,
+                code="insufficient_balance",
+            )
+        try:
+            customer = self._ensure_customer(org_id, "razorpay", actor.get("email", ""), f"Org {org_id[:8]}")
+            checkout_res = gw.create_checkout_session(
+                org_id,
+                checkout_type="wallet_topup",
+                plan_code=None,
+                amount=price_amt,
+                currency=cur,
+                customer_id=customer["provider_customer_id"],
+                idempotency_key=idem,
+            )
+        except PaymentProviderError as exc:
+            raise BillingError(str(exc), status_code=502, code="gateway_checkout_error") from exc
+
+        tx_id = str(uuid.uuid4())
+        tx_meta = {
+            **checkout_res,
+            "pool_number_id": number_id,
+            "e164_number": pool_num["e164_number"],
+            "assigned_agent_id": assigned_agent_id,
+        }
+        tx = {
+            "id": tx_id,
+            "org_id": org_id,
+            "provider": "razorpay",
+            "transaction_type": "pool_number_purchase",
+            "provider_transaction_id": str(checkout_res.get("order_id") or ""),
+            "provider_order_id": str(checkout_res.get("order_id") or ""),
+            "amount": dec_str(price_amt),
+            "currency": cur,
+            "status": "pending",
+            "plan_code": "",
+            "idempotency_key": idem,
+            "provider_metadata": tx_meta,
+            "created_at": _utc_iso(),
+            "updated_at": _utc_iso(),
+        }
+        with self._global_lock:
+            self._transactions[tx_id] = tx
+            self._tx_idem[idem] = tx_id
+        return {
+            "mode": "razorpay_checkout",
+            "purchased": False,
+            "requires_payment": True,
+            "price_inr": dec_str(price_amt),
+            "currency": cur,
+            "transaction": tx,
+            "checkout": checkout_res,
+        }
 
     # ─── Usage Metering, Filtered Analytics & Billing Summary ─────────────────
     def record_usage(self, org_id: str, metric_type: str, quantity: float, call_id: str | None = None) -> dict[str, Any]:

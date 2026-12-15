@@ -13,6 +13,7 @@ import threading
 import uuid
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -60,20 +61,232 @@ def _malware_scan_clean(raw_bytes: bytes, source_type: str) -> tuple[bool, str]:
     return True, "clean"
 
 
-def _chunk_text(text: str, title: str, *, chunk_size: int = 700) -> list[dict[str, Any]]:
-    clean = re.sub(r"\s+\n", "\n", re.sub(r"\n{3,}", "\n\n", text or "")).strip()
+HALLUCINATION_GUARD = (
+    "Answer strictly based on the provided context. "
+    "If the answer cannot be deduced from the context, state that you do not have sufficient information."
+)
+
+
+def _tokenize_words(text: str) -> list[str]:
+    return re.findall(r"[a-zA-Z0-9]+", (text or "").lower())
+
+
+def _estimate_tokens(text: str) -> int:
+    words = len(re.findall(r"\S+", text or ""))
+    return max(1, int(round(words * 1.25))) if words else 0
+
+
+def _tail_overlap(text: str, overlap_tokens: int) -> str:
+    if overlap_tokens <= 0 or not text:
+        return ""
+    words = re.findall(r"\S+", text)
+    keep = max(1, int(round(overlap_tokens / 1.25)))
+    if len(words) <= keep:
+        return text.strip()
+    return " ".join(words[-keep:]).strip()
+
+
+def _extract_sections(text: str, default_heading: str) -> list[tuple[str, str]]:
+    """Split text into (heading, paragraph) units along markdown/section headings and blank lines."""
+    clean = re.sub(r"\r\n?", "\n", text or "")
+    clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
     if not clean:
         return []
+    blocks = [b.strip() for b in clean.split("\n\n") if b.strip()]
+    units: list[tuple[str, str]] = []
+    heading = default_heading or "Overview"
+    for blk in blocks:
+        lines = blk.splitlines()
+        first = lines[0].strip()
+        m_md = re.match(r"^#{1,6}\s+(.+)$", first)
+        m_colon = re.match(r"^([A-Z][A-Za-z0-9 &/\-]{2,48}):$", first)
+        if m_md:
+            heading = m_md.group(1).strip()
+            rest = "\n".join(lines[1:]).strip()
+            if rest:
+                units.append((heading, rest))
+            continue
+        if m_colon:
+            heading = m_colon.group(1).strip()
+            rest = "\n".join(lines[1:]).strip()
+            if rest:
+                units.append((heading, rest))
+            continue
+        units.append((heading, blk))
+    if not units:
+        units.append((heading, clean))
+    return units
+
+
+def _split_oversized_paragraph(para: str, max_tokens: int) -> list[str]:
+    if _estimate_tokens(para) <= max_tokens:
+        return [para]
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", para) if s.strip()]
+    if len(sentences) <= 1:
+        words = para.split()
+        max_words = max(40, int(max_tokens / 1.25))
+        return [" ".join(words[i : i + max_words]) for i in range(0, len(words), max_words)]
+    parts: list[str] = []
+    cur: list[str] = []
+    cur_toks = 0
+    for s in sentences:
+        t = _estimate_tokens(s)
+        if cur and cur_toks + t > max_tokens:
+            parts.append(" ".join(cur))
+            cur = [s]
+            cur_toks = t
+        else:
+            cur.append(s)
+            cur_toks += t
+    if cur:
+        parts.append(" ".join(cur))
+    return parts
+
+
+def _chunk_text(
+    text: str,
+    title: str,
+    *,
+    chunk_size: int | None = None,
+    min_tokens: int = 400,
+    max_tokens: int = 600,
+    overlap_tokens: int = 50,
+) -> list[dict[str, Any]]:
+    """Semantic chunking on headings and logical paragraphs (400-600 tokens, 50-token overlap)."""
+    target_min = max(120, min_tokens)
+    target_max = max(target_min + 50, max_tokens)
+    if chunk_size is not None:
+        # Preserve optional char hint while keeping token-bounded chunks.
+        approx_tok = max(150, int(chunk_size / 4))
+        target_max = max(target_max, approx_tok)
+    units = _extract_sections(text, title)
+    if not units:
+        return []
+
+    expanded: list[tuple[str, str]] = []
+    for hd, para in units:
+        for piece in _split_oversized_paragraph(para, target_max):
+            expanded.append((hd, piece))
+
     chunks: list[dict[str, Any]] = []
-    pos = 0
+    buf_paras: list[str] = []
+    buf_heading = expanded[0][0]
+    buf_tokens = 0
     idx = 0
-    while pos < len(clean):
-        snippet = clean[pos : pos + chunk_size].strip()
-        if snippet:
-            chunks.append({"index": idx, "title": title, "content": snippet})
-            idx += 1
-        pos += max(chunk_size - 80, 100)
+
+    def _flush() -> None:
+        nonlocal idx, buf_paras, buf_tokens
+        joined = "\n\n".join(p for p in buf_paras if p).strip()
+        if not joined:
+            return
+        chunks.append(
+            {
+                "index": idx,
+                "title": title,
+                "heading": buf_heading,
+                "token_count": _estimate_tokens(joined),
+                "content": joined,
+            }
+        )
+        idx += 1
+
+    for hd, para in expanded:
+        p_toks = _estimate_tokens(para)
+        heading_changed = hd != buf_heading and buf_tokens >= target_min
+        would_overflow = bool(buf_paras) and (buf_tokens + p_toks > target_max)
+        if heading_changed or would_overflow:
+            prev_text = "\n\n".join(buf_paras)
+            _flush()
+            overlap = _tail_overlap(prev_text, overlap_tokens) if overlap_tokens > 0 else ""
+            buf_paras = [overlap, para] if overlap else [para]
+            buf_heading = hd
+            buf_tokens = _estimate_tokens("\n\n".join(buf_paras))
+        else:
+            if not buf_paras:
+                buf_heading = hd
+            buf_paras.append(para)
+            buf_tokens += p_toks
+
+    if buf_paras:
+        _flush()
     return chunks
+
+
+def _rerank_candidates(
+    query_text: str,
+    candidates: list[dict[str, Any]],
+    *,
+    limit: int = 5,
+) -> tuple[list[dict[str, Any]], str]:
+    """Stage-2 reranking of top-20 vector/BM25 candidates to true top-5 context windows."""
+    if not candidates:
+        return [], "hybrid_bm25_cross_rerank"
+
+    cohere_key = os.environ.get("COHERE_API_KEY", "").strip()
+    if cohere_key:
+        try:
+            docs_payload = [
+                f"{c.get('heading') or c.get('title')}: {c.get('excerpt', '')}"
+                for c in candidates
+            ]
+            resp = httpx.post(
+                "https://api.cohere.com/v2/rerank",
+                headers={
+                    "Authorization": f"Bearer {cohere_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": os.environ.get("COHERE_RERANK_MODEL", "rerank-v3.5"),
+                    "query": query_text,
+                    "documents": docs_payload,
+                    "top_n": min(limit, len(candidates)),
+                },
+                timeout=4.0,
+            )
+            if resp.status_code == 200:
+                results = (resp.json() or {}).get("results") or []
+                reranked: list[dict[str, Any]] = []
+                for item in results:
+                    c_idx = int(item.get("index", -1))
+                    if 0 <= c_idx < len(candidates):
+                        row = dict(candidates[c_idx])
+                        row["rerank_score"] = round(float(item.get("relevance_score", 0.0)), 4)
+                        reranked.append(row)
+                if reranked:
+                    return reranked[:limit], "cohere_rerank"
+        except Exception:
+            pass
+
+    q_terms = [t for t in _tokenize_words(query_text) if len(t) >= 2]
+    q_bigrams = [f"{q_terms[i]} {q_terms[i + 1]}" for i in range(len(q_terms) - 1)]
+    q_phrase = " ".join(q_terms)
+    max_stage1 = max(float(c.get("score") or 1.0) for c in candidates) or 1.0
+
+    rescored: list[dict[str, Any]] = []
+    for cand in candidates:
+        content = str(cand.get("excerpt") or "")
+        heading = str(cand.get("heading") or cand.get("title") or "")
+        content_l = content.lower()
+        heading_l = heading.lower()
+
+        bm25_norm = float(cand.get("score") or 0.0) / max_stage1
+        unique_hits = sum(1 for t in set(q_terms) if t in content_l)
+        coverage = (unique_hits / max(len(set(q_terms)), 1)) if q_terms else 1.0
+        bigram_hits = sum(1 for bg in q_bigrams if bg in content_l)
+        bigram_score = (bigram_hits / max(len(q_bigrams), 1)) if q_bigrams else 0.0
+        exact_boost = 0.25 if (q_phrase and len(q_terms) >= 2 and q_phrase in content_l) else 0.0
+        heading_boost = 0.2 if any(t in heading_l for t in set(q_terms)) else 0.0
+
+        rerank_score = round(
+            min(1.0, 0.40 * bm25_norm + 0.30 * coverage + 0.15 * bigram_score + exact_boost + heading_boost),
+            4,
+        )
+        row = dict(cand)
+        row["rerank_score"] = rerank_score
+        rescored.append(row)
+
+    rescored.sort(key=lambda r: (r["rerank_score"], r["score"]), reverse=True)
+    return rescored[:limit], "hybrid_bm25_cross_rerank"
 
 
 class KnowledgeStore:
@@ -220,16 +433,39 @@ class KnowledgeStore:
         else:
             chunks = list(doc.get("chunks_json") or [])
         now = datetime.now(timezone.utc).isoformat()
+        sb = get_saas_supabase()
         with self._lock:
             if doc_id in self._docs:
                 self._docs[doc_id]["chunks_json"] = chunks
                 self._docs[doc_id]["chunk_count"] = len(chunks)
                 self._docs[doc_id]["status"] = "indexed" if chunks else "failed"
                 self._docs[doc_id]["updated_at"] = now
+        if sb:
+            try:
+                sb.table("kb_documents").update(
+                    {
+                        "chunks_json": chunks,
+                        "chunk_count": len(chunks),
+                        "status": "indexed" if chunks else "failed",
+                        "updated_at": now,
+                    }
+                ).eq("org_id", org_id).eq("id", doc_id).execute()
+            except Exception:
+                pass
         return {k: v for k, v in (self.get_document(org_id, doc_id) or doc).items() if k != "chunks_json"}
 
-    def search(self, org_id: str, query_text: str, *, agent_id: str | None = None, limit: int = 5) -> dict[str, Any]:
-        terms = [t for t in re.findall(r"[a-zA-Z0-9]{2,}", query_text.lower())]
+    def search(
+        self,
+        org_id: str,
+        query_text: str,
+        *,
+        agent_id: str | None = None,
+        limit: int = 5,
+        candidate_k: int = 20,
+    ) -> dict[str, Any]:
+        import math
+
+        terms = [t for t in _tokenize_words(query_text) if len(t) >= 2]
         candidates: list[dict[str, Any]] = []
         with self._lock:
             docs = [d for d in self._docs.values() if d["org_id"] == org_id and d.get("status") == "indexed"]
@@ -238,34 +474,102 @@ class KnowledgeStore:
                 full = self.get_document(org_id, str(meta["id"]))
                 if full and full.get("status") == "indexed":
                     docs.append(full)
+
+        all_chunks: list[tuple[dict[str, Any], dict[str, Any]]] = []
         for d in docs:
             if agent_id and d.get("agent_id") not in (agent_id, None, ""):
                 continue
             for chunk in d.get("chunks_json") or []:
-                text_l = str(chunk.get("content") or "").lower()
-                score = sum(text_l.count(t) for t in terms) if terms else 1
-                if score > 0:
-                    candidates.append(
-                        {
-                            "doc_id": d["id"],
-                            "title": d["title"],
-                            "chunk_index": chunk.get("index", 0),
-                            "score": score,
-                            "excerpt": chunk.get("content", ""),
-                            "agent_id": d.get("agent_id"),
-                        }
-                    )
+                all_chunks.append((d, chunk))
+
+        n_chunks = max(len(all_chunks), 1)
+        doc_freq: dict[str, int] = {}
+        for t in set(terms):
+            doc_freq[t] = sum(
+                1
+                for d, ch in all_chunks
+                if t in f"{d.get('title', '')} {ch.get('heading', '')} {ch.get('content', '')}".lower()
+            )
+
+        for d, chunk in all_chunks:
+            text_l = str(chunk.get("content") or "").lower()
+            heading = str(chunk.get("heading") or d.get("title") or "")
+            meta_l = f"{d.get('title', '')} {heading}".lower()
+            if not terms:
+                score = 1.0
+            else:
+                bm25_sum = 0.0
+                chunk_len = max(len(text_l.split()), 1)
+                for t in terms:
+                    tf = text_l.count(t) + (1.5 * meta_l.count(t))
+                    if tf <= 0:
+                        continue
+                    idf = math.log(1.0 + (n_chunks - doc_freq.get(t, 0) + 0.5) / (doc_freq.get(t, 0) + 0.5))
+                    bm25_sum += idf * ((tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * (chunk_len / 180.0))))
+                score = round(bm25_sum, 4)
+
+            if score > 0:
+                candidates.append(
+                    {
+                        "doc_id": d["id"],
+                        "title": d["title"],
+                        "heading": heading,
+                        "chunk_index": chunk.get("index", 0),
+                        "token_count": chunk.get("token_count") or _estimate_tokens(chunk.get("content", "")),
+                        "citation": f"{d['title']} > {heading} (#{chunk.get('index', 0)})",
+                        "score": score,
+                        "excerpt": chunk.get("content", ""),
+                        "agent_id": d.get("agent_id"),
+                    }
+                )
+
         candidates.sort(key=lambda c: c["score"], reverse=True)
-        hits = candidates[:limit]
+        top_candidates = candidates[: max(candidate_k, limit)]
+        hits, strategy = _rerank_candidates(query_text, top_candidates, limit=min(limit, 20))
+        context_block = "\n\n".join(
+            f"[{h['citation']}]\n{h['excerpt']}" for h in hits
+        )
         return {
             "query": query_text,
             "grounding_available": bool(hits),
+            "retrieval_strategy": strategy,
+            "candidate_count": len(top_candidates),
+            "hallucination_guard": HALLUCINATION_GUARD,
+            "context_block": context_block,
             "hits": hits,
             "guidance": (
-                "Grounded snippets returned with source citations."
+                "Grounded snippets reranked from top candidates with source citations. " + HALLUCINATION_GUARD
                 if hits
-                else "No matching knowledge found. Agent should tell the caller it needs to verify or escalate rather than guessing."
+                else "No matching knowledge found. " + HALLUCINATION_GUARD
             ),
+        }
+
+    def build_agent_grounding_block(
+        self,
+        org_id: str,
+        agent_id: str | None,
+        *,
+        query: str = "",
+        limit: int = 5,
+    ) -> dict[str, Any]:
+        """Compile compressed top-5 RAG context + hallucination guard for voice/demo prompt injection."""
+        res = self.search(org_id, query or "overview pricing services contact", agent_id=agent_id, limit=limit)
+        if not res["grounding_available"]:
+            return {
+                "grounding_available": False,
+                "hallucination_guard": HALLUCINATION_GUARD,
+                "prompt_block": f"KNOWLEDGE GROUNDING RULE:\n{HALLUCINATION_GUARD}",
+                "citations": [],
+            }
+        return {
+            "grounding_available": True,
+            "hallucination_guard": HALLUCINATION_GUARD,
+            "prompt_block": (
+                f"KNOWLEDGE BASE CONTEXT (TOP {len(res['hits'])} RERANKED):\n"
+                f"{res['context_block']}\n\n"
+                f"STRICT GROUNDING RULE:\n{HALLUCINATION_GUARD}"
+            ),
+            "citations": [h["citation"] for h in res["hits"]],
         }
 
     def read_bytes(self, org_id: str, doc_id: str) -> tuple[dict[str, Any], bytes] | None:

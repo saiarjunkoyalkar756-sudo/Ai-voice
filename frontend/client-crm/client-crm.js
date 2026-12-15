@@ -1,5 +1,5 @@
 import { apiFetch, esc, setToken } from "/static/shared/api.js";
-import { renderBillingWorkspace } from "/static/client-crm/billing.js";
+import { openRazorpayOrder, renderBillingWorkspace } from "/static/client-crm/billing.js?v=20261214b";
 import {
   renderAnalyticsWorkspace,
   renderCampaignsWorkspace,
@@ -164,9 +164,18 @@ async function syncWorkspaceChrome(me) {
 
   if (switcherEl && !switcherEl.dataset.bound) {
     switcherEl.dataset.bound = "1";
+    const preloadedOrgs = Array.isArray(me.platform_organizations) && me.platform_organizations.length
+      ? me.platform_organizations
+      : (Array.isArray(me.organizations) && me.organizations.length ? me.organizations : null);
+    if (preloadedOrgs) {
+      switcherEl.innerHTML = preloadedOrgs.map((o) => `<option value="${esc(o.id)}" ${o.id === currentOrgId ? "selected" : ""}>${esc(o.name)}</option>`).join("") || `<option value="${esc(currentOrgId)}">${esc(currentOrgName)}</option>`;
+    } else {
+      try {
+        const { organizations = [] } = await apiFetch("/api/organizations");
+        switcherEl.innerHTML = organizations.map((o) => `<option value="${esc(o.id)}" ${o.id === currentOrgId ? "selected" : ""}>${esc(o.name)}</option>`).join("") || `<option value="${esc(currentOrgId)}">${esc(currentOrgName)}</option>`;
+      } catch (e) {}
+    }
     try {
-      const { organizations = [] } = await apiFetch("/api/organizations");
-      switcherEl.innerHTML = organizations.map((o) => `<option value="${esc(o.id)}" ${o.id === currentOrgId ? "selected" : ""}>${esc(o.name)}</option>`).join("") || `<option value="${esc(currentOrgId)}">${esc(currentOrgName)}</option>`;
       switcherEl.addEventListener("change", async () => {
         const res = await apiFetch("/api/auth/switch-org", { method: "POST", body: JSON.stringify({ org_id: switcherEl.value }) });
         if (res.access_token) setToken(res.access_token);
@@ -277,11 +286,13 @@ async function renderAgents() {
   const languageOptions = (catalogRes.languages || [{ code: "en-in", label: "English (India)" }, { code: "hi", label: "Hindi" }, { code: "te", label: "Telugu" }]).slice(0, 12);
 
   contentEl.innerHTML = `
+    <div id="agent-ready-banner"></div>
     <div class="card">
       <div class="card-header-row" style="margin-bottom:8px">
-        <div><span class="section-label">Hire an AI Employee</span><h3 style="margin:4px 0 0">13 Industry Templates &amp; Natural Language Builder</h3></div>
+        <div><span class="section-label">Guided AI Employee Setup</span><h3 style="margin:4px 0 0">Answer Setup Questions or Pick an Industry Template</h3></div>
         <span class="tag tag-info">Voicely Builder</span>
       </div>
+      <p class="muted" style="margin:4px 0 10px;font-size:12.5px">Click any industry template below to prefill answers, customize your questions, generate your AI Employee, and launch a <strong>Browser Demo Call</strong> immediately.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;margin:12px 0">
         ${templates.map((t) => `
           <button type="button" class="card" data-tpl-id="${esc(t.id)}" style="text-align:left;padding:12px;margin:0;cursor:pointer">
@@ -289,11 +300,26 @@ async function renderAgents() {
             <span class="muted" style="display:block;font-size:11.5px;margin-top:3px">${esc(t.purpose.slice(0, 72))}…</span>
           </button>`).join("")}
       </div>
-      <form id="create-agent-form">
-        <label class="field"><span>What should this AI employee do?</span>
-          <textarea class="input" name="description" rows="3" minlength="10" maxlength="8000" placeholder="Create an AI employee that calls real-estate leads, qualifies budget and location, answers project questions, and books site visits." required></textarea>
+      <form id="create-agent-form" style="display:grid;gap:12px;margin-top:12px">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
+          <label class="field"><span>Q1. What is your Business / Brand Name?</span><input class="input" name="business_name" placeholder="e.g. Green Park Realty" required /></label>
+          <label class="field"><span>Q2. What should your AI Employee be named?</span><input class="input" name="agent_name" placeholder="e.g. Priya" required /></label>
+        </div>
+        <label class="field"><span>Q3. What should this AI employee do on calls? (Goal &amp; workflow)</span>
+          <textarea class="input" name="description" rows="2" minlength="10" maxlength="8000" placeholder="Greet leads politely, qualify budget and location, answer verified questions, and book an appointment." required></textarea>
         </label>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;margin-top:10px">
+        <label class="field"><span>Q4. How should the agent greet callers?</span>
+          <input class="input" name="greeting" placeholder="Namaste! Thanks for calling. How can I help you today?" />
+        </label>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">
+          <label class="field"><span>Q5. Key questions the agent must ask callers</span>
+            <textarea class="input" name="qualification_questions" rows="2" placeholder="What is your budget?&#10;Which location or branch do you prefer?"></textarea>
+          </label>
+          <label class="field"><span>Q6. Rules &amp; when to escalate to a human</span>
+            <textarea class="input" name="escalation_rule" rows="2" placeholder="Never invent unverified prices or discounts; escalate urgent complaints to a manager."></textarea>
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end">
           <label class="field"><span>Primary Language</span><select class="input" name="language">${languageOptions.map((l) => `<option value="${esc(l.code)}">${esc(l.label)}</option>`).join("")}</select></label>
           <label class="field"><span>Voice (Provider | Voice)</span>
             <select class="input" name="voice" id="builder-voice-select">
@@ -301,9 +327,9 @@ async function renderAgents() {
             </select>
           </label>
           <button type="button" class="btn btn-secondary" id="preview-voice-btn">▶ Preview Voice</button>
-          <button class="btn btn-primary btn-voicely btn-voicely--soft" type="submit">Generate AI Employee</button>
+          <button class="btn btn-primary btn-voicely btn-voicely--soft" type="submit">Create &amp; Unlock Browser Demo</button>
         </div>
-        <div id="create-agent-status" class="muted" style="margin-top:8px" role="status"></div>
+        <div id="create-agent-status" class="muted" style="margin-top:4px" role="status"></div>
       </form>
     </div>
 
@@ -316,18 +342,34 @@ async function renderAgents() {
           </div>
           <p class="muted" style="margin:6px 0">${esc((a.languages || ["en-in"]).join(", "))} · ${esc(a.tts_provider || "sarvam")} (${esc(a.tts_voice_id || "kavya")})</p>
           <p class="muted" style="font-size:13px">${esc(a.purpose || a.description || "AI Voice Employee")}</p>
-          <button type="button" class="btn btn-secondary btn-sm" data-open-agent="${esc(a.id)}" style="margin-top:10px">Open Workspace →</button>
-        </div>`).join("") || `<div class="card muted">No AI employees created yet. Select a template above to build your first agent.</div>`}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+            <button type="button" class="btn btn-primary btn-voicely btn-sm" data-demo-agent="${esc(a.id)}">Browser Demo Call</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-open-agent="${esc(a.id)}">Open Workspace →</button>
+          </div>
+        </div>`).join("") || `<div class="card muted">No AI employees created yet. Answer the setup questions above to build your first agent.</div>`}
     </div>`;
 
   contentEl.querySelectorAll("[data-tpl-id]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const t = templates.find((x) => x.id === btn.dataset.tplId);
       if (!t) return;
+      const bizEl = contentEl.querySelector("input[name=business_name]");
+      const nameEl = contentEl.querySelector("input[name=agent_name]");
       const descEl = contentEl.querySelector("textarea[name=description]");
+      const greetEl = contentEl.querySelector("input[name=greeting]");
+      const qEl = contentEl.querySelector("textarea[name=qualification_questions]");
+      const escEl = contentEl.querySelector("textarea[name=escalation_rule]");
       const langEl = contentEl.querySelector("select[name=language]");
+      const voiceEl = document.getElementById("builder-voice-select");
+      if (bizEl && !bizEl.value.trim()) bizEl.value = currentOrgName || `${t.name} Team`;
+      if (nameEl && !nameEl.value.trim()) nameEl.value = `${t.name.split(" ")[0]} AI`;
       if (descEl) { descEl.value = t.description; descEl.focus(); }
+      if (greetEl) greetEl.value = `Namaste! Welcome to ${bizEl?.value || currentOrgName || t.name}. I am ${nameEl?.value || "your AI assistant"} — how can I assist you today?`;
+      if (qEl) qEl.value = (t.qualification_questions || []).join("\n");
+      if (escEl) escEl.value = t.compliance_message || "Never invent unverified quotes; escalate complex requests to a human specialist.";
       if (langEl && [...langEl.options].some((o) => o.value === t.language)) langEl.value = t.language;
+      const targetVoice = `${t.tts_provider}|${t.tts_voice_id}`;
+      if (voiceEl && [...voiceEl.options].some((o) => o.value === targetVoice)) voiceEl.value = targetVoice;
     });
   });
 
@@ -363,10 +405,14 @@ async function renderAgents() {
     const status = document.getElementById("create-agent-status");
     const submitBtn = form.querySelector("button[type=submit]");
     const voiceParts = String(fd.get("voice") || "sarvam|kavya").split("|");
-    if (status) status.textContent = "Generating AI employee from your brief…";
+    const qList = String(fd.get("qualification_questions") || "")
+      .split(/\n|;/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (status) status.textContent = "Generating AI employee from your setup answers…";
     if (submitBtn) submitBtn.disabled = true;
     try {
-      await apiFetch("/api/agents/create-from-description", {
+      const created = await apiFetch("/api/agents/create-from-description", {
         method: "POST",
         body: JSON.stringify({
           description: fd.get("description"),
@@ -374,14 +420,34 @@ async function renderAgents() {
           language: fd.get("language"),
           tts_provider: voiceParts[0],
           tts_voice_id: voiceParts[1],
+          business_name: fd.get("business_name"),
+          agent_name: fd.get("agent_name"),
+          greeting: fd.get("greeting") || null,
+          qualification_questions: qList,
+          escalation_rule: fd.get("escalation_rule") || null,
         }),
       });
+      const newAgent = created?.data?.agent || created?.agent || {};
+      selectedAgentId = newAgent.id || null;
+      if (selectedAgentId) {
+        agentWorkspaceTab = "test";
+        await renderAgentWorkspace();
+        return;
+      }
       if (status) status.textContent = "Agent created.";
       await renderAgents();
     } catch (err) {
       if (status) status.textContent = `Error: ${err.message}`;
       if (submitBtn) submitBtn.disabled = false;
     }
+  });
+
+  contentEl.querySelectorAll("[data-demo-agent]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedAgentId = btn.dataset.demoAgent;
+      agentWorkspaceTab = "test";
+      renderAgentWorkspace();
+    });
   });
 
   contentEl.querySelectorAll("[data-open-agent]").forEach((btn) => {
@@ -550,29 +616,43 @@ async function renderAgentWorkspace() {
       if (out) out.textContent = (res.diff || []).join("\n") || "Prompts are identical across both versions.";
     });
   } else {
-    const est = await apiFetch("/api/v2/billing/estimate-call?estimated_minutes=2").catch(() => ({ estimated_total: "7.98", currency: "INR" }));
+    const est = await apiFetch("/api/v2/billing/estimate-call", {
+      method: "POST",
+      body: JSON.stringify({ estimated_minutes: 2 }),
+    }).catch(() => ({ estimated_total: "7.98", currency: "INR" }));
     panel.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
         <div class="card">
-          <h3>Browser WebRTC Test Call (LiveKit)</h3>
-          <p class="muted">Test this agent cleanly over WebRTC in your browser — no phone carrier charge.</p>
-          <button type="button" class="btn btn-primary btn-voicely" id="webrtc-test-btn">Open WebRTC Voice Test →</button>
+          <h3>Browser WebRTC Demo Call (LiveKit)</h3>
+          <p class="muted">Test <strong>${esc(agent.name || "this agent")}</strong> directly in your browser right after setup — no phone number or carrier charge needed.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+            <button type="button" class="btn btn-primary btn-voicely" id="webrtc-test-btn">Prepare Browser Demo Call →</button>
+            <a class="btn btn-secondary" href="/demo?agent_id=${encodeURIComponent(selectedAgentId)}" target="_blank" rel="noopener">Open Demo Call Window ↗</a>
+          </div>
           <div id="webrtc-test-status" class="muted" style="margin-top:8px"></div>
         </div>
         <form id="sarvam-confirmed-test-form" class="card">
           <h3>Sarvam Phone Test Call (Confirmation Required)</h3>
-          <p class="muted">Estimated 2-min cost: <strong>${esc(est.currency || "INR")} ${esc(est.estimated_total || "7.98")}</strong> (15s cooldown enforced between dials).</p>
-          <label class="field"><span>From Number</span><select class="input" name="from_number">${numbers.map((n) => `<option value="${esc(n.e164_number)}">${esc(n.e164_number)}</option>`).join("") || `<option value="">Import Sarvam number first</option>`}</select></label>
+          <p class="muted">Need a live PSTN number? ${assignedNum ? `Using assigned DID <strong>${esc(assignedNum.e164_number)}</strong>.` : `Buy a ₹549 Sarvam number &amp; assign it to go live.`} Est. 2-min cost: <strong>${esc(est.currency || "INR")} ${esc(est.estimated_total || "7.98")}</strong>.</p>
+          ${!assignedNum ? `<button type="button" class="btn btn-secondary btn-sm" id="test-buy-number-btn" style="margin-bottom:10px">Buy ₹549 Number &amp; Assign →</button>` : ""}
+          <label class="field"><span>From Number</span><select class="input" name="from_number">${numbers.map((n) => `<option value="${esc(n.e164_number)}" ${String(n.assigned_agent_id || "") === String(selectedAgentId) ? "selected" : ""}>${esc(n.e164_number)}</option>`).join("") || `<option value="">Buy a ₹549 Sarvam number first</option>`}</select></label>
           <label class="field"><span>Destination Number (E.164)</span><input class="input" name="to_number" placeholder="+919876543210" required /></label>
           <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" name="confirmed" required /> <span>I confirm placing a real Sarvam call and accept credit usage.</span></label>
-          <button class="btn btn-secondary" type="submit">Confirm &amp; Dial Test Call</button>
+          <button class="btn btn-secondary" type="submit" ${numbers.length ? "" : "disabled"}>Confirm &amp; Dial Test Call</button>
           <div id="sarvam-test-status" class="muted" style="margin-top:8px"></div>
         </form>
       </div>`;
+    document.getElementById("test-buy-number-btn")?.addEventListener("click", () => selectTab("numbers"));
     document.getElementById("webrtc-test-btn")?.addEventListener("click", async () => {
       const box = document.getElementById("webrtc-test-status");
-      const res = await apiFetch("/api/demo-token");
-      if (box) box.innerHTML = `LiveKit room ready: <code>${esc(res.room)}</code> · <a href="/demo" target="_blank" rel="noopener">Launch Browser Call UI ↗</a>`;
+      if (box) box.textContent = "Creating agent-scoped LiveKit demo room…";
+      try {
+        const res = await apiFetch(`/api/demo-token?agent_id=${encodeURIComponent(selectedAgentId)}`);
+        if (res.error) throw new Error(res.error);
+        if (box) box.innerHTML = `LiveKit room ready for <strong>${esc(res.agent?.name || agent.name || "Agent")}</strong>: <code>${esc(res.room)}</code> · <a href="/demo?agent_id=${encodeURIComponent(selectedAgentId)}" target="_blank" rel="noopener">Launch Browser Demo Call ↗</a>`;
+      } catch (err) {
+        if (box) box.textContent = `Demo setup error: ${err.message}`;
+      }
     });
     document.getElementById("sarvam-confirmed-test-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -599,29 +679,66 @@ async function renderAgentWorkspace() {
 }
 
 async function renderNumbers() {
-  const [{ numbers = [] }, numPricing, { agents = [] }] = await Promise.all([
+  const [{ numbers = [] }, poolRes, billSummary, numPricing, { agents = [] }] = await Promise.all([
     apiFetch("/api/v2/telephony/numbers"),
+    apiFetch("/api/v2/telephony/pool").catch(() => ({ numbers: [] })),
+    apiFetch("/api/v2/billing/summary").catch(() => ({ wallet: { available_balance: "0.00" } })),
     apiFetch("/api/v2/billing/number-pricing"),
     apiFetch("/api/v2/agents").catch(() => ({ agents: [] })),
   ]);
+  const poolNumbers = poolRes.numbers || [];
+  const walletAvail = Number(billSummary?.wallet?.available_balance || 0);
   const sarvamInfo = (numPricing.providers || []).find((p) => p.provider === "sarvam_vobiz") || {};
   const agentOpts = agents.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
 
   contentEl.innerHTML = `
-    <div class="card" style="border-left:4px solid #6366f1">
-      <strong>Sarvam Numbers (Import Only):</strong> ${esc(sarvamInfo.message || "Purchase the number in Sarvam Console, then import it here.")}
-    </div>
-    <form id="import-sarvam-number-form" class="card">
-      <div class="card-head-brand" style="margin-bottom:10px"><span class="section-label">Sarvam Samvaad</span><h3>Import Existing E.164 Number</h3></div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end">
-        <label class="field"><span>Number (E.164)</span><input class="input" name="e164_number" placeholder="+919876543210" pattern="\\+[1-9][0-9]{7,14}" required /></label>
-        <label class="field"><span>Assign Agent (optional)</span><select class="input" name="assigned_agent_id"><option value="">Unassigned</option>${agentOpts}</select></label>
-        <button class="btn btn-primary btn-voicely" type="submit">Import Sarvam Number</button>
+    <div id="pool-purchase-banner"></div>
+    <div class="card" style="border-left:4px solid #10b981">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+        <div>
+          <span class="section-label">Voicely Number Marketplace</span>
+          <h3 style="margin:2px 0 0">Buy Sarvam Calling Number (₹549/mo Flat)</h3>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="tag tag-info">Wallet: ₹${walletAvail.toFixed(2)}</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="numbers-topup-btn">+ Add Credits</button>
+        </div>
       </div>
-      <div id="import-sarvam-status" class="muted" style="margin-top:8px"></div>
-    </form>
+      <p class="muted" style="margin:0 0 12px;font-size:13px">Ready-to-activate Sarvam numbers posted by Voicely. Pays cleanly from Wallet (or opens Razorpay ₹549 checkout if Wallet balance is below ₹549). Tax-inclusive flat monthly rental.</p>
+      <div id="pool-buy-status" class="muted" style="margin-bottom:10px"></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Number</th><th>Carrier</th><th>Monthly Rental</th><th>Assign AI Employee</th><th>Action</th></tr></thead>
+          <tbody>
+            ${poolNumbers.length ? poolNumbers.map((pn) => {
+              const pAmt = Number(pn.pool_price_inr || 549);
+              const viaWallet = walletAvail >= pAmt;
+              return `
+                <tr>
+                  <td><strong>${esc(pn.e164_number)}</strong></td>
+                  <td>${esc(pn.provider)} · ${esc(pn.country || "IN")}</td>
+                  <td><strong>₹${esc(pn.pool_price_inr || "549.00")}</strong> <span class="muted" style="font-size:11.5px">/mo flat</span></td>
+                  <td>
+                    <select class="input input-sm" data-pool-agent="${esc(pn.id)}">
+                      <option value="">Assign later</option>
+                      ${agentOpts}
+                    </select>
+                  </td>
+                  <td>
+                    <button type="button" class="btn btn-primary btn-voicely btn-sm" data-buy-pool="${esc(pn.id)}" data-pool-e164="${esc(pn.e164_number)}" data-pool-price="${esc(pn.pool_price_inr || "549.00")}">
+                      ${viaWallet ? `Buy via Wallet (₹${esc(pn.pool_price_inr || "549.00")})` : `Pay &amp; Buy (₹${esc(pn.pool_price_inr || "549.00")})`}
+                    </button>
+                  </td>
+                </tr>`;
+            }).join("") : `<tr><td colspan="5" class="muted">No available pool numbers right now — ask Platform Admin to post Sarvam numbers, or import your own Sarvam DID below.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <div class="card">
-      <h3>Organization Phone Numbers (${numbers.length})</h3>
+      <h3>Your Workspace Phone Numbers (${numbers.length})</h3>
+      <p class="muted" style="margin:2px 0 8px;font-size:12.5px">Assign any active DID to an AI Employee to enable real inbound &amp; outbound Sarvam phone calling and campaigns.</p>
       <div id="num-health-banner" class="muted" style="margin-bottom:8px"></div>
       <div class="table-wrap">
         <table class="data-table">
@@ -629,7 +746,7 @@ async function renderNumbers() {
           <tbody>
             ${numbers.map((n) => `
               <tr>
-                <td><strong>${esc(n.e164_number)}</strong></td>
+                <td><strong>${esc(n.e164_number)}</strong>${n.from_pool ? ` <span class="tag tag-info">Pool ₹${esc(n.pool_price_inr || "549.00")}</span>` : ""}</td>
                 <td>${esc(n.provider)}</td>
                 <td>
                   <select class="input input-sm" data-assign-num="${esc(n.id)}">
@@ -641,13 +758,79 @@ async function renderNumbers() {
                 <td style="display:flex;gap:6px;flex-wrap:wrap">
                   <button type="button" class="btn btn-secondary btn-sm" data-num-health="${esc(n.id)}">Health</button>
                   <button type="button" class="btn btn-secondary btn-sm" data-num-toggle="${esc(n.id)}" data-next="${n.status === "active" ? "disabled" : "active"}">${n.status === "active" ? "Disable" : "Enable"}</button>
-                  <button type="button" class="btn btn-secondary btn-sm" data-num-remove="${esc(n.id)}" data-num-label="${esc(n.e164_number)}">Remove</button>
+                  ${n.from_pool
+                    ? `<button type="button" class="btn btn-secondary btn-sm" data-num-release="${esc(n.id)}" data-num-label="${esc(n.e164_number)}">Return to Pool</button>`
+                    : `<button type="button" class="btn btn-secondary btn-sm" data-num-remove="${esc(n.id)}" data-num-label="${esc(n.e164_number)}">Remove</button>`}
                 </td>
-              </tr>`).join("") || `<tr><td colspan="5" class="muted">No phone numbers imported yet.</td></tr>`}
+              </tr>`).join("") || `<tr><td colspan="5" class="muted">No workspace phone numbers yet. Buy one from the ₹549 pool above or import your own Sarvam DID below.</td></tr>`}
           </tbody>
         </table>
       </div>
-    </div>`;
+    </div>
+
+    <form id="import-sarvam-number-form" class="card">
+      <div class="card-head-brand" style="margin-bottom:8px"><span class="section-label">Bring Your Own DID</span><h3>Import Already-Owned Sarvam Number</h3></div>
+      <p class="muted" style="margin:0 0 10px;font-size:12.5px">${esc(sarvamInfo.message || "Purchase the number in Sarvam Console, then import it here.")}</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end">
+        <label class="field"><span>Number (E.164)</span><input class="input" name="e164_number" placeholder="+919876543210" pattern="\\+[1-9][0-9]{7,14}" required /></label>
+        <label class="field"><span>Assign Agent (optional)</span><select class="input" name="assigned_agent_id"><option value="">Unassigned</option>${agentOpts}</select></label>
+        <button class="btn btn-secondary" type="submit">Import Sarvam Number</button>
+      </div>
+      <div id="import-sarvam-status" class="muted" style="margin-top:8px"></div>
+    </form>`;
+
+  document.getElementById("numbers-topup-btn")?.addEventListener("click", () => selectTab("billing"));
+
+  contentEl.querySelectorAll("[data-buy-pool]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const numberId = btn.dataset.buyPool;
+      const e164 = btn.dataset.poolE164;
+      const priceStr = btn.dataset.poolPrice || "549.00";
+      const agentSel = contentEl.querySelector(`[data-pool-agent="${numberId}"]`);
+      const agentId = agentSel?.value || null;
+      const statusBox = document.getElementById("pool-buy-status");
+      const bannerSlot = document.getElementById("pool-purchase-banner");
+      const payText = walletAvail >= Number(priceStr)
+        ? `Debit ₹${priceStr} from your Wallet`
+        : `Open Razorpay ₹${priceStr} Checkout (Wallet ₹${walletAvail.toFixed(2)} < ₹${priceStr})`;
+      if (!confirm(`Buy Sarvam number ${e164} for ₹${priceStr}/month flat?\nPayment: ${payText}`)) return;
+      btn.disabled = true;
+      if (statusBox) statusBox.textContent = `Reserving ${e164}…`;
+      try {
+        const res = await apiFetch("/api/v2/billing/pool-numbers/purchase", {
+          method: "POST",
+          body: JSON.stringify({
+            number_id: numberId,
+            assigned_agent_id: agentId,
+            payment_mode: "auto",
+            confirmed: true,
+            idempotency_key: `pool_${currentOrgId}_${numberId}_${Date.now()}`,
+          }),
+        });
+        if (res.mode === "razorpay_checkout" && res.checkout?.order_id) {
+          if (statusBox) statusBox.textContent = `Complete ₹${priceStr} Razorpay payment to activate ${e164}…`;
+          await openRazorpayOrder(
+            res.checkout,
+            res.transaction,
+            bannerSlot,
+            async (vRes) => {
+              if (vRes?.pool_claim_error) {
+                alert(vRes.pool_claim_error);
+              }
+              await renderNumbers();
+            },
+            `Sarvam Number ${e164} (₹${priceStr}/mo)`
+          );
+          btn.disabled = false;
+          return;
+        }
+        await renderNumbers();
+      } catch (err) {
+        if (statusBox) statusBox.innerHTML = `<span style="color:#ef4444">${esc(err.message)}</span>`;
+        btn.disabled = false;
+      }
+    });
+  });
 
   document.getElementById("import-sarvam-number-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -684,6 +867,16 @@ async function renderNumbers() {
   contentEl.querySelectorAll("[data-num-toggle]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       await apiFetch(`/api/v2/telephony/numbers/${btn.dataset.numToggle}/status`, { method: "PATCH", body: JSON.stringify({ status: btn.dataset.next }) });
+      await renderNumbers();
+    });
+  });
+  contentEl.querySelectorAll("[data-num-release]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm(`Return ${btn.dataset.numLabel} to the Voicely Pool? This unassigns the number from your workspace.`)) return;
+      await apiFetch("/api/v2/billing/number-release", {
+        method: "POST",
+        body: JSON.stringify({ number_id: btn.dataset.numRelease, confirmed: true }),
+      });
       await renderNumbers();
     });
   });

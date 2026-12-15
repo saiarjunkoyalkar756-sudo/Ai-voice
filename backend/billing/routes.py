@@ -25,6 +25,7 @@ from backend.billing.models import (
     NumberReleaseBody,
     OrgBillingSettingsBody,
     PlanChangeBody,
+    PoolNumberPurchaseBody,
     RefundBody,
     ReserveCallBody,
     VerifyPaymentBody,
@@ -116,7 +117,7 @@ async def get_active_pricing(ctx: AuthContext = Depends(require_org_context)):
 
 # ─── Client Workspace Billing Summary, Wallet, Usage & Invoices ───────────────
 @router.get("/summary")
-async def get_billing_summary(ctx: AuthContext = Depends(require_org_context)):
+def get_billing_summary(ctx: AuthContext = Depends(require_org_context)):
     org_id = str(ctx.org_id or "")
     summary = billing_store.get_summary(org_id)
     gw = billing_store.get_provider()
@@ -452,7 +453,7 @@ async def update_auto_recharge(
 
 # ─── Phone Number Pricing & Confirmed Purchase/Release ────────────────────────
 @router.get("/number-pricing")
-async def get_number_pricing(ctx: AuthContext = Depends(require_org_context)):
+def get_number_pricing(ctx: AuthContext = Depends(require_org_context)):
     return billing_store.get_number_pricing(str(ctx.org_id or ""))
 
 
@@ -506,6 +507,35 @@ async def purchase_number(
         raise _handle_billing_error(exc) from exc
 
 
+@router.post("/pool-numbers/purchase")
+async def purchase_pool_number(
+    body: PoolNumberPurchaseBody,
+    request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ctx: AuthContext = Depends(require_org_roles({"owner", "admin"})),
+):
+    _enforce_csrf_for_cookie_auth(request)
+    org_id = str(ctx.org_id or "")
+    if body.assigned_agent_id:
+        import agents_db
+
+        row = await agents_db.get_agent_row(body.assigned_agent_id)
+        if not row or (not ctx.is_superadmin and str(row.get("org_id") or "") != org_id):
+            raise HTTPException(status_code=403, detail="Selected agent does not belong to this workspace")
+    try:
+        return billing_store.purchase_pool_number(
+            org_id,
+            number_id=body.number_id,
+            assigned_agent_id=body.assigned_agent_id,
+            payment_mode=body.payment_mode,
+            confirmed=body.confirmed,
+            idempotency_key=idempotency_key or body.idempotency_key,
+            actor=_actor(ctx),
+        )
+    except BillingError as exc:
+        raise _handle_billing_error(exc) from exc
+
+
 @router.post("/number-release")
 async def release_number(
     body: NumberReleaseBody,
@@ -520,6 +550,14 @@ async def release_number(
     if not matches:
         raise HTTPException(status_code=404, detail="Phone number not found")
     num = matches[0]
+    if num.get("from_pool"):
+        returned = phone_number_store.release_pool_number_to_pool(org_id, body.number_id)
+        return {
+            "released_locally": True,
+            "returned_to_pool": True,
+            "provider_released": False,
+            "number": returned,
+        }
     prov = PROVIDERS.get(num["provider"])
     if num["provider"] == "sarvam_vobiz" or not prov or not prov.release_number(num.get("provider_sid") or num["e164_number"]):
         updated = phone_number_store.set_status(org_id, body.number_id, "released")

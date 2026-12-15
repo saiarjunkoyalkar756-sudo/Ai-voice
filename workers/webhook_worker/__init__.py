@@ -7,11 +7,15 @@ from typing import Callable
 
 import httpx
 
+from backend.security import validate_safe_external_url
 from backend.webhooks import sign_webhook_payload, webhook_store
 
 
 def _default_post(url: str, body: bytes, headers: dict[str, str]) -> int:
-    with httpx.Client(timeout=5.0) as client:
+    ok, reason = validate_safe_external_url(url, resolve_dns=True)
+    if not ok:
+        raise ValueError(f"SSRF blocked webhook target: {reason}")
+    with httpx.Client(timeout=5.0, follow_redirects=False) as client:
         resp = client.post(url, content=body, headers=headers)
         return resp.status_code
 
@@ -59,4 +63,5 @@ def process_pending_webhooks(
             else:
                 d["status"] = "failed"
                 failed += 1
+        webhook_store.sync_delivery_state(d)
     return {"delivered": delivered, "failed": failed, "dead_lettered": dead_lettered}

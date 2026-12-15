@@ -162,42 +162,111 @@ async function renderUsers() {
 
 async function renderNumbers() {
   const { numbers = [] } = await apiFetch("/api/admin/telephony/numbers");
+  const availableCount = numbers.filter((n) => n.available_for_purchase).length;
   contentEl.innerHTML = `
+    <div id="admin-pool-msg"></div>
+    <form id="post-pool-did-form" class="card" style="margin-bottom:20px;border-left:4px solid #10b981">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+        <div>
+          <span class="section-label">Sarvam Inventory Pool</span>
+          <h3 style="margin:2px 0 0">Post Sarvam Number to Client Marketplace (₹549/mo Flat)</h3>
+        </div>
+        <span class="tag tag-ok">${availableCount} Available to Buy</span>
+      </div>
+      <p class="muted" style="margin:0 0 12px;font-size:13px">Purchase numbers in <a href="https://indus.sarvam.ai/samvaad" target="_blank" rel="noopener">Sarvam Console</a>, then post them here. Client workspaces can buy available DIDs directly from Phone Numbers using Wallet credits or Razorpay.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;align-items:end">
+        <label class="field"><span>E.164 Number</span><input class="input" name="e164_number" placeholder="+918064273365" required /></label>
+        <label class="field"><span>Monthly Price (INR)</span><input class="input" name="price_inr" type="number" step="1" min="1" value="549.00" required /></label>
+        <label class="field"><span>Provider</span>
+          <select class="input" name="provider">
+            <option value="sarvam_vobiz" selected>Sarvam Vobiz</option>
+            <option value="livekit_sip">LiveKit SIP</option>
+            <option value="twilio">Twilio</option>
+            <option value="telnyx">Telnyx</option>
+          </select>
+        </label>
+        <label class="field"><span>Sarvam App ID (optional)</span><input class="input" name="sarvam_app_id" placeholder="Conversatio-..." /></label>
+        <label class="field"><span>Connection ID (optional)</span><input class="input" name="sarvam_connection_id" placeholder="7759af64-..." /></label>
+        <button class="btn btn-primary btn-voicely" type="submit">+ Post to ₹549 Pool</button>
+      </div>
+    </form>
     <form id="add-did-form" class="card" style="margin-bottom:20px">
-      <h3 style="margin:0 0 12px">Assign Phone Number (DID)</h3>
+      <h3 style="margin:0 0 12px">Direct Assign DID to Specific Org (Optional)</h3>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end">
         <label class="field"><span>E.164 Number</span><input class="input" name="e164_number" placeholder="+914012345678" required /></label>
         <label class="field"><span>Target Org ID</span><input class="input" name="org_id" placeholder="Org UUID" required /></label>
         <label class="field"><span>Provider</span>
           <select class="input" name="provider">
-            <option value="livekit_sip">LiveKit SIP</option>
             <option value="sarvam_vobiz">Sarvam Vobiz</option>
+            <option value="livekit_sip">LiveKit SIP</option>
             <option value="twilio">Twilio</option>
             <option value="telnyx">Telnyx</option>
           </select>
         </label>
-        <button class="btn btn-primary btn-voicely" type="submit">+ Register DID</button>
+        <button class="btn btn-secondary" type="submit">Assign to Org</button>
       </div>
     </form>
     <div class="card">
       <div class="card-header-row" style="margin-bottom:12px"><h3>Global Phone Number Pool (${numbers.length})</h3></div>
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>Number</th><th>Provider</th><th>Org ID</th><th>Assigned Agent</th><th>Status</th></tr></thead>
+          <thead><tr><th>Number</th><th>Provider</th><th>Price (INR/mo)</th><th>Org ID</th><th>Assigned Agent</th><th>Status</th><th>Pool Action</th></tr></thead>
           <tbody>
             ${numbers.map((n) => `
               <tr>
                 <td><strong>${esc(n.e164_number)}</strong></td>
                 <td>${esc(n.provider)}</td>
-                <td class="muted"><code>${esc(n.org_id || "unassigned")}</code></td>
+                <td>₹${esc(n.pool_price_inr || "549.00")}</td>
+                <td class="muted"><code>${esc(n.org_id || "public-pool")}</code></td>
                 <td class="muted">${esc(n.assigned_agent_id || "—")}</td>
-                <td><span class="tag tag-ok">${esc(n.status)}</span></td>
+                <td><span class="tag ${n.available_for_purchase ? "tag-info" : (n.status === "active" ? "tag-ok" : "tag-muted")}">${n.available_for_purchase ? "Available in Pool" : esc(n.status)}</span></td>
+                <td>
+                  ${n.available_for_purchase
+                    ? `<button type="button" class="btn btn-secondary btn-sm" data-pool-toggle="${esc(n.id)}" data-pool-avail="false" data-pool-price="${esc(n.pool_price_inr || "549.00")}">Unlist</button>`
+                    : `<button type="button" class="btn btn-secondary btn-sm" data-pool-toggle="${esc(n.id)}" data-pool-avail="true" data-pool-release="${n.org_id ? "true" : "false"}" data-pool-price="${esc(n.pool_price_inr || "549.00")}">${n.org_id ? "Move to ₹549 Pool" : "List ₹549"}</button>`}
+                </td>
               </tr>
             `).join("")}
           </tbody>
         </table>
       </div>
     </div>`;
+  document.getElementById("post-pool-did-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const msg = document.getElementById("admin-pool-msg");
+    try {
+      await apiFetch("/api/admin/telephony/pool", {
+        method: "POST",
+        body: JSON.stringify({
+          e164_number: fd.get("e164_number"),
+          provider: fd.get("provider"),
+          price_inr: fd.get("price_inr"),
+          sarvam_app_id: fd.get("sarvam_app_id") || "",
+          sarvam_connection_id: fd.get("sarvam_connection_id") || "",
+          available: true,
+        }),
+      });
+      await render();
+    } catch (err) {
+      if (msg) msg.innerHTML = `<div class="card" style="border-left:4px solid #ef4444;margin-bottom:14px">${esc(err.message)}</div>`;
+    }
+  });
+  contentEl.querySelectorAll("[data-pool-toggle]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const releaseOrg = btn.dataset.poolRelease === "true";
+      if (releaseOrg && !confirm("Move this number out of its current organization into the public ₹549 Pool?")) return;
+      await apiFetch(`/api/admin/telephony/pool/${encodeURIComponent(btn.dataset.poolToggle)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          available: btn.dataset.poolAvail === "true",
+          price_inr: btn.dataset.poolPrice || "549.00",
+          release_unassigned: releaseOrg,
+        }),
+      });
+      await render();
+    });
+  });
   document.getElementById("add-did-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);

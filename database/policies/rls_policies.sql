@@ -114,4 +114,26 @@ BEGIN
                 OR org_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid
             );
     END IF;
+
+    -- phone_numbers: tenants see their own DIDs + unowned sellable pool inventory; writes strictly org-scoped or superadmin.
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'phone_numbers') THEN
+        DROP POLICY IF EXISTS tenant_isolation_policy ON phone_numbers;
+        DROP POLICY IF EXISTS phone_numbers_read_policy ON phone_numbers;
+        DROP POLICY IF EXISTS phone_numbers_write_policy ON phone_numbers;
+        CREATE POLICY phone_numbers_read_policy ON phone_numbers FOR SELECT
+            USING (
+                current_setting('app.is_superadmin', true) = 'true'
+                OR org_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid
+                OR (org_id IS NULL AND pool_listed = TRUE AND status = 'available')
+            );
+        CREATE POLICY phone_numbers_write_policy ON phone_numbers FOR ALL
+            USING (
+                current_setting('app.is_superadmin', true) = 'true'
+                OR org_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid
+            )
+            WITH CHECK (
+                current_setting('app.is_superadmin', true) = 'true'
+                OR org_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid
+            );
+    END IF;
 END $$;

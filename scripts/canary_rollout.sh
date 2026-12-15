@@ -3,7 +3,7 @@
 set -euo pipefail
 
 PERCENT="${1:-10}"
-BASE="${SPEAKSY_UI:-http://127.0.0.1:8000}"
+BASE="${VOICELY_UI:-http://127.0.0.1:8000}"
 
 echo "[canary] setting ENGINE_CANARY_PERCENT=$PERCENT (export in .env / process env)"
 export ENGINE_CANARY_PERCENT="$PERCENT"

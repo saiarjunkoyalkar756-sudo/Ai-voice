@@ -52,31 +52,69 @@ def rows(result: Any) -> list[dict[str, Any]]:
 
 def sync_org_and_user(org: dict[str, Any], user: dict[str, Any], role: str = "owner") -> None:
     """Mirror local auth records into Supabase for FK-safe SaaS writes."""
+    sync_orgs_and_users_batch(
+        [org],
+        [user],
+        [{"org_id": org["id"], "user_id": user["id"], "role": role}],
+    )
+
+
+def _chunks(items: list[dict[str, Any]], size: int = 250):
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
+def sync_orgs_and_users_batch(
+    orgs: list[dict[str, Any]],
+    users: list[dict[str, Any]],
+    memberships: list[dict[str, Any]],
+) -> None:
+    """Bulk-mirror local auth records into Supabase using deduplicated batch upserts."""
     supabase = get_saas_supabase()
     if not supabase:
         return
-    supabase.table("organizations").upsert(
-        {
-            "id": org["id"],
+
+    org_rows: dict[str, dict[str, Any]] = {}
+    for org in orgs:
+        oid = str(org.get("id") or "")
+        if not oid:
+            continue
+        org_rows[oid] = {
+            "id": oid,
             "name": org.get("name", "Workspace"),
-            "slug": org.get("slug", org["id"][:8]),
+            "slug": org.get("slug", oid[:8]),
             "status": org.get("status", "active"),
             "metadata": org.get("metadata") or {},
-        },
-        on_conflict="id",
-    ).execute()
-    supabase.table("users").upsert(
-        {
-            "id": user["id"],
+        }
+
+    user_rows: dict[str, dict[str, Any]] = {}
+    for user in users:
+        uid = str(user.get("id") or "")
+        if not uid:
+            continue
+        user_rows[uid] = {
+            "id": uid,
             "email": user["email"],
             "password_hash": user.get("password_hash", ""),
             "display_name": user.get("display_name", ""),
             "is_superadmin": bool(user.get("is_superadmin", False)),
             "is_active": True,
-        },
-        on_conflict="id",
-    ).execute()
-    supabase.table("org_members").upsert(
-        {"org_id": org["id"], "user_id": user["id"], "role": role},
-        on_conflict="org_id,user_id",
-    ).execute()
+        }
+
+    member_rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for mem in memberships:
+        oid = str(mem.get("org_id") or "")
+        uid = str(mem.get("user_id") or "")
+        if oid and uid:
+            member_rows[(oid, uid)] = {
+                "org_id": oid,
+                "user_id": uid,
+                "role": mem.get("role", "member"),
+            }
+
+    for batch in _chunks(list(org_rows.values())):
+        supabase.table("organizations").upsert(batch, on_conflict="id").execute()
+    for batch in _chunks(list(user_rows.values())):
+        supabase.table("users").upsert(batch, on_conflict="id").execute()
+    for batch in _chunks(list(member_rows.values())):
+        supabase.table("org_members").upsert(batch, on_conflict="org_id,user_id").execute()

@@ -204,12 +204,12 @@ async def bind_tenancy_context(request: Request, call_next):
 _LANDING_CSP_PATHS = {"/realestate", "/insurance", "/fintech"}
 _STRICT_CSP = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline' https://accounts.google.com https://checkout.razorpay.com; "
+    "script-src 'self' 'unsafe-inline' https://accounts.google.com https://checkout.razorpay.com https://cdn.razorpay.com https://cdn.jsdelivr.net; "
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; "
     "font-src 'self' https://fonts.gstatic.com data:; "
-    "img-src 'self' data: https://lh3.googleusercontent.com; "
+    "img-src 'self' data: https://lh3.googleusercontent.com https://cdn.razorpay.com; "
     "frame-src https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com; "
-    "connect-src 'self' https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com;"
+    "connect-src 'self' https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com https://cdn.razorpay.com https://cdn.jsdelivr.net wss: https://*.livekit.cloud;"
 )
 _VK_CSP = _STRICT_CSP.replace(
     "img-src 'self' data: https://lh3.googleusercontent.com;",
@@ -1332,7 +1332,7 @@ async def api_list_agents(
 
 @app.post("/api/agents/create-from-description")
 async def api_create_agent_from_description(request: Request, ctx=Depends(require_org_roles({"owner", "admin"}))):
-    """Generate full agent config from natural language + use cases, then persist."""
+    """Generate full agent config from Q&A setup answers + natural language, then persist."""
     _apply_supabase_env_safe()
     import agents_db
     from agent_models import AgentCreateFromDescription
@@ -1341,16 +1341,42 @@ async def api_create_agent_from_description(request: Request, ctx=Depends(requir
     try:
         body = await request.json()
         payload = AgentCreateFromDescription.model_validate(body)
+        parts = [payload.description.strip()]
+        if payload.business_name and payload.business_name.strip():
+            parts.append(f"Business Name: {payload.business_name.strip()}")
+        if payload.agent_name and payload.agent_name.strip():
+            parts.append(f"Assistant Name: {payload.agent_name.strip()}")
+        if payload.greeting and payload.greeting.strip():
+            parts.append(f"Opening Greeting: {payload.greeting.strip()}")
+        if payload.qualification_questions:
+            parts.append("Qualification Questions: " + "; ".join(q.strip() for q in payload.qualification_questions if q.strip()))
+        if payload.escalation_rule and payload.escalation_rule.strip():
+            parts.append(f"Guardrails & Escalation: {payload.escalation_rule.strip()}")
+        combined_description = "\n".join(parts)[:8000]
+
         create_payload = await generate_agent_from_description(
-            payload.description,
+            combined_description,
             payload.use_cases,
         )
+        if payload.agent_name and payload.agent_name.strip():
+            create_payload.agent.name = payload.agent_name.strip()[:80]
+        if payload.greeting and payload.greeting.strip():
+            create_payload.agent.welcome_message = payload.greeting.strip()[:500]
         if payload.language:
             create_payload.agent.languages = [payload.language]
         if payload.tts_provider:
             create_payload.agent.tts_provider = payload.tts_provider
         if payload.tts_voice_id:
             create_payload.agent.tts_voice_id = payload.tts_voice_id
+        meta = dict(create_payload.agent.metadata or {})
+        if payload.business_name and payload.business_name.strip():
+            meta["business_name"] = payload.business_name.strip()
+        if payload.qualification_questions:
+            meta["qualification_questions"] = [q.strip() for q in payload.qualification_questions if q.strip()]
+        if payload.escalation_rule and payload.escalation_rule.strip():
+            meta["escalation_rule"] = payload.escalation_rule.strip()
+        create_payload.agent.metadata = meta
+
         config = await agents_db.create_agent(create_payload)
         data = config.model_dump(mode="json")
         data["merged_system_prompt"] = config.merged_system_prompt()
@@ -2770,8 +2796,8 @@ DEMO_PAGE_HTML = """<!DOCTYPE html>
 <body>
   <div class="card">
     <div class="avatar">🎙</div>
-    <h1>Talk to Aryan</h1>
-    <div class="sub">AI-powered multilingual consultant · Voicely</div>
+    <h1 id="demo-agent-title">Talk to Voicely AI</h1>
+    <div class="sub" id="demo-agent-sub">Browser WebRTC Voice Demo · Voicely</div>
     <button class="btn btn-start" id="startBtn" onclick="startCall()">📞 Start Demo Call</button>
     <button class="btn btn-end" id="endBtn" onclick="endCall()">📵 End Call</button>
     <div id="status">Click to start a live voice demo</div>
@@ -2781,16 +2807,45 @@ DEMO_PAGE_HTML = """<!DOCTYPE html>
       <span id="b5" style="height:8px"></span>
     </div>
   </div>
+  <div id="audio-sink" style="display:none"></div>
   <script src="https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js"></script>
   <script>
     let room;
+    const demoAgentId = new URLSearchParams(location.search).get('agent_id') || '';
+    async function loadAgentMeta() {
+      if (!demoAgentId) return;
+      try {
+        const res = await fetch('/api/v2/agents/' + encodeURIComponent(demoAgentId));
+        if (!res.ok) return;
+        const data = await res.json();
+        const a = data.agent || data;
+        if (a && a.name) {
+          document.getElementById('demo-agent-title').textContent = 'Talk to ' + a.name;
+          const lang = Array.isArray(a.languages) ? a.languages[0] : (a.languages || 'en-in');
+          document.getElementById('demo-agent-sub').textContent = (a.purpose || 'AI Voice Employee') + ' · ' + lang + ' (' + (a.tts_voice_id || 'sarvam') + ')';
+        }
+      } catch (e) {}
+    }
+    loadAgentMeta();
     async function startCall() {
       document.getElementById('status').textContent = 'Connecting...';
       document.getElementById('startBtn').disabled = true;
       try {
-        const res = await fetch('/api/demo-token').then(r => r.json());
-        if (res.error) throw new Error(res.error);
+        const tokUrl = demoAgentId ? '/api/demo-token?agent_id=' + encodeURIComponent(demoAgentId) : '/api/demo-token';
+        const res = await fetch(tokUrl).then(r => r.json());
+        if (res.detail || res.error) throw new Error(res.detail || res.error);
+        if (res.agent && res.agent.name) {
+          document.getElementById('demo-agent-title').textContent = 'Talk to ' + res.agent.name;
+          document.getElementById('demo-agent-sub').textContent = (res.agent.purpose || 'AI Voice Employee') + ' · ' + (res.agent.language || 'en-in') + ' (' + (res.agent.tts_voice_id || 'sarvam') + ')';
+        }
         room = new LivekitClient.Room();
+        room.on(LivekitClient.RoomEvent.TrackSubscribed, (track) => {
+          if (track.kind === 'audio') {
+            const el = track.attach();
+            el.autoplay = true;
+            document.getElementById('audio-sink').appendChild(el);
+          }
+        });
         await room.connect(res.url, res.token, {autoSubscribe: true});
         await room.localParticipant.setMicrophoneEnabled(true);
         document.getElementById('startBtn').style.display = 'none';
@@ -3165,40 +3220,96 @@ async def api_campaign_not_lifted_csv(campaign_id: str, user: str = Depends(requ
 # ── Demo Link ─────────────────────────────────────────────────────────────────
 
 @app.get("/api/demo-token")
-async def api_demo_token():
-    """Generate a LiveKit room + access token for browser-based demo call."""
-    config = read_config()
+async def api_demo_token(request: Request, agent_id: str | None = Query(default=None)):
+    """Generate a LiveKit room + access token for browser-based demo call (optionally agent-scoped)."""
+    import agents_db
+    from auth import get_auth_context_from_request
+
+    agent_summary: dict[str, Any] | None = None
+    extra_meta: dict[str, Any] = {"is_demo": True}
+    resolved_agent_id: str | None = None
+
+    if agent_id and agent_id.strip():
+        ctx = get_auth_context_from_request(request)
+        resolved_agent_id = agent_id.strip()
+        row = await agents_db.get_agent_row(resolved_agent_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        if not ctx.is_superadmin and str(row.get("org_id") or "") != str(ctx.org_id or ""):
+            raise HTTPException(status_code=403, detail="Agent does not belong to this workspace")
+        cfg = None
+        langs = row.get("languages") or ["en-in"]
+        agent_summary = {
+            "id": str(row.get("id") or resolved_agent_id),
+            "name": str(row.get("name") or "AI Employee"),
+            "purpose": str(row.get("purpose") or row.get("description") or "AI Voice Employee"),
+            "language": langs[0] if isinstance(langs, list) and langs else str(langs),
+            "tts_provider": str(row.get("tts_provider") or "sarvam"),
+            "tts_voice_id": str(row.get("tts_voice_id") or "kavya"),
+            "greeting": str(row.get("welcome_message") or ""),
+        }
+        extra_meta.update(
+            {
+                "org_id": str(ctx.org_id or ""),
+                "agent_name": agent_summary["name"],
+                "language": agent_summary["language"],
+                "tts_provider": agent_summary["tts_provider"],
+                "tts_voice_id": agent_summary["tts_voice_id"],
+            }
+        )
+        try:
+            from backend.knowledge import knowledge_store
+
+            grounding = knowledge_store.build_agent_grounding_block(
+                str(ctx.org_id or ""),
+                resolved_agent_id,
+                query=agent_summary["purpose"],
+                limit=5,
+            )
+            extra_meta["hallucination_guard"] = grounding["hallucination_guard"]
+            if grounding["grounding_available"]:
+                extra_meta["knowledge_citations"] = grounding["citations"]
+                extra_meta["knowledge_prompt_block"] = grounding["prompt_block"]
+        except Exception:
+            pass
+
+    api_key = os.environ.get("LIVEKIT_API_KEY", "").strip()
+    api_secret = os.environ.get("LIVEKIT_API_SECRET", "").strip()
+    if not api_key or not api_secret:
+        raise HTTPException(status_code=503, detail="LiveKit browser demo credentials are not configured")
+
     try:
         from datetime import timedelta
-
         from livekit.api import AccessToken, VideoGrants
         import random
-        room_name = f"demo-{random.randint(10000,99999)}"
-        api_key    = os.environ.get("LIVEKIT_API_KEY","")
-        api_secret = os.environ.get("LIVEKIT_API_SECRET","")
         from livekit_api_client import create_livekit_api, resolve_livekit_api_url
 
+        room_name = f"demo-{random.randint(10000,99999)}"
         livekit_url = resolve_livekit_api_url()
 
         token = AccessToken(api_key, api_secret) \
-            .with_identity("demo-user") \
+            .with_identity(f"demo-{resolved_agent_id[:8] if resolved_agent_id else 'user'}") \
             .with_name("Demo Caller") \
             .with_grants(VideoGrants(room_join=True, room=room_name)) \
             .with_ttl(timedelta(seconds=3600)) \
             .to_jwt()
 
-        # Also dispatch the agent into the room
         from livekit import api as lkapi
         lk = create_livekit_api(url=livekit_url, api_key=api_key, api_secret=api_secret)
         await lk.agent_dispatch.create_dispatch(
             lkapi.CreateAgentDispatchRequest(
                 agent_name=_livekit_agent_name(),
                 room=room_name,
-                metadata=_build_dispatch_metadata("demo", is_demo=True),
+                metadata=_build_dispatch_metadata("demo", agent_id=resolved_agent_id, **extra_meta),
             )
         )
         await lk.aclose()
-        return {"token": token, "room": room_name, "url": livekit_url}
+        payload: dict[str, Any] = {"token": token, "room": room_name, "url": livekit_url}
+        if agent_summary is not None:
+            payload["agent"] = agent_summary
+        return payload
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Demo token error: {e}")
         return {"error": str(e)}

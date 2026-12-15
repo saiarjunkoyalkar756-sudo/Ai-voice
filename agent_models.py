@@ -241,13 +241,18 @@ class PostCallAction(PostCallActionBase):
 # ─── Full agent bundle (for worker + API) ─────────────────────────────────────
 
 class AgentCreateFromDescription(BaseModel):
-    """Natural language agent creation request (Step 4)."""
+    """Natural language + Q&A guided agent creation request."""
 
     description: str = Field(..., min_length=10, max_length=8000)
     use_cases: list[str] = Field(default_factory=list)
     language: str | None = None
     tts_provider: str | None = None
     tts_voice_id: str | None = None
+    business_name: str | None = None
+    agent_name: str | None = None
+    greeting: str | None = None
+    qualification_questions: list[str] = Field(default_factory=list)
+    escalation_rule: str | None = None
 
 
 class AgentAiEditRequest(BaseModel):

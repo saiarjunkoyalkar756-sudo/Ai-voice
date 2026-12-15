@@ -107,7 +107,7 @@ DEFAULT_PRICING: dict[str, Any] = {
     "telephony_per_min_inr": "0.9900",
     "telephony_per_min_usd": "0.0120",
     "platform_markup_pct": "15.0000",
-    "number_rental_inr": "499.00",
+    "number_rental_inr": "549.00",
     "number_rental_usd": "6.00",
     "sms_charge_inr": "0.2500",
     "sms_charge_usd": "0.0050",
@@ -279,5 +279,5 @@ def serialize_pricing(pricing: dict[str, Any]) -> dict[str, Any]:
             out[k] = dec_str(quantize_display(out[k]))
     out["effective_rate_display_inr"] = dec_str(out.get("voice_per_min_inr", "3.99"))
     out["effective_rate_display_usd"] = dec_str(out.get("voice_per_min_usd", "0.05"))
-    out["monthly_rental_inr_num"] = dec_float(out.get("number_rental_inr", "499.00"))
+    out["monthly_rental_inr_num"] = dec_float(out.get("number_rental_inr", "549.00"))
     return out

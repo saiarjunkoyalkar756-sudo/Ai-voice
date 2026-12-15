@@ -172,6 +172,14 @@ class NumberPurchaseBody(BaseModel):
     idempotency_key: str | None = None
 
 
+class PoolNumberPurchaseBody(BaseModel):
+    number_id: str
+    assigned_agent_id: str | None = None
+    payment_mode: Literal["auto", "wallet", "razorpay"] = "auto"
+    confirmed: bool = False
+    idempotency_key: str | None = None
+
+
 class NumberReleaseBody(BaseModel):
     number_id: str
     confirmed: bool = False

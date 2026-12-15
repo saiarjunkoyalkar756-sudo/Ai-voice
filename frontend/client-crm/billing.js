@@ -22,7 +22,7 @@ function loadRazorpayScript() {
   });
 }
 
-async function openRazorpayOrder(checkout, tx, bannerSlot, onVerified) {
+export async function openRazorpayOrder(checkout, tx, bannerSlot, onVerified, description = "Voicely Voice AI") {
   const loaded = await loadRazorpayScript();
   if (!loaded || !window.Razorpay) {
     if (bannerSlot) bannerSlot.innerHTML = `<div class="card" style="margin-bottom:14px">Razorpay order <code>${esc(checkout.order_id)}</code> ready. Enable external Razorpay script or webhook to complete.</div>`;
@@ -33,9 +33,9 @@ async function openRazorpayOrder(checkout, tx, bannerSlot, onVerified) {
     amount: checkout.amount,
     currency: checkout.currency,
     order_id: checkout.order_id,
-    name: "Voicely Voice AI",
+    name: description,
     handler: async (resp) => {
-      await apiFetch("/api/v2/billing/verify-payment", {
+      const verifyRes = await apiFetch("/api/v2/billing/verify-payment", {
         method: "POST",
         body: JSON.stringify({
           provider: "razorpay",
@@ -45,10 +45,142 @@ async function openRazorpayOrder(checkout, tx, bannerSlot, onVerified) {
           provider_signature: resp.razorpay_signature,
         }),
       });
-      await onVerified();
+      await onVerified(verifyRes);
     },
   });
   rzp.open();
+}
+
+function creditPresets(cur) {
+  return String(cur || "INR").toUpperCase() === "USD" ? [10, 25, 50, 100, 250] : [500, 1000, 2500, 5000, 10000];
+}
+
+function renderCreditAdderHtml(prefix, { cur, isAdmin, gw, pricing, showSecondaryActions = false }) {
+  const presets = creditPresets(cur);
+  const defaultAmt = presets[0];
+  const minAmt = String(cur || "INR").toUpperCase() === "USD" ? 1 : 10;
+  return `
+    <div class="card vk-billing-credit-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:6px">
+        <div>
+          <span class="vk-billing-stat-label">Add Calling Credits</span>
+          <h3 style="margin:4px 0 2px">Custom Amount Top-Up</h3>
+          <p class="muted" style="margin:0;font-size:12.5px">Pick a quick preset or enter any custom amount (${money(minAmt, cur)} – ${money(500000, cur)}). Credits post immediately after verified payment.</p>
+        </div>
+        ${showSecondaryActions ? `
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-secondary btn-sm" id="ov-go-plans">Manage Plan</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="ov-go-wallet">Ledger &amp; Rules</button>
+            ${isAdmin ? `<button type="button" class="btn btn-secondary btn-sm" id="ov-open-portal">Billing Portal</button>` : ""}
+          </div>` : ""}
+      </div>
+      ${isAdmin ? `
+        <form id="${esc(prefix)}-form" class="vk-billing-credit-layout" novalidate>
+          <div>
+            <div class="vk-preset-row" role="group" aria-label="Preset credit amounts">
+              ${presets.map((val, idx) => `
+                <button type="button" class="vk-preset-chip${idx === 0 ? " active" : ""}" data-credit-preset="${val}" data-prefix="${esc(prefix)}">+${money(val, cur).replace(/\.00$/, "")}</button>
+              `).join("")}
+            </div>
+            <label class="field" style="margin:0">
+              <span>Custom Credit Amount (${esc(cur)})</span>
+              <div class="vk-custom-amount-wrap">
+                <span class="vk-custom-currency-badge">${esc(sym(cur))}</span>
+                <input class="input" id="${esc(prefix)}-input" name="amount" type="number" min="${minAmt}" max="500000" step="any" value="${defaultAmt}" placeholder="Enter custom amount (e.g. ${defaultAmt + 250})" required style="flex:1" />
+              </div>
+            </label>
+          </div>
+          <div class="vk-billing-actions-panel">
+            <div style="display:flex;justify-content:space-between;font-size:12.5px">
+              <span class="muted">Wallet Credit</span>
+              <strong id="${esc(prefix)}-preview">${money(defaultAmt, cur)}</strong>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:12px">
+              <span class="muted">Gateway</span>
+              <span>${esc(gw.provider || "none")} · Tax ${esc(pricing.tax_rate_pct || 0)}% ${esc(pricing.tax_display_mode || "exclusive")}</span>
+            </div>
+            <button class="btn btn-primary btn-voicely btn-sm" id="${esc(prefix)}-submit" type="submit" style="width:100%">Add ${money(defaultAmt, cur)} Credits</button>
+            <div id="${esc(prefix)}-msg" class="muted" style="font-size:12px;min-height:16px"></div>
+          </div>
+        </form>
+      ` : `<p class="muted" style="margin:8px 0 0">Owner or Admin role required to add credits or change plans.</p>`}
+    </div>
+  `;
+}
+
+function bindCreditAdderHandlers(prefix, { cur, me, contentEl, rerender, bannerSlot, showConfirm }) {
+  const form = document.getElementById(`${prefix}-form`);
+  const input = document.getElementById(`${prefix}-input`);
+  const preview = document.getElementById(`${prefix}-preview`);
+  const submitBtn = document.getElementById(`${prefix}-submit`);
+  const msgBox = document.getElementById(`${prefix}-msg`);
+  if (!form || !input) return;
+
+  const minAmt = String(cur || "INR").toUpperCase() === "USD" ? 1 : 10;
+  const syncUi = () => {
+    const num = Number(input.value);
+    const valid = Number.isFinite(num) && num >= minAmt && num <= 500000;
+    if (preview) preview.textContent = valid ? money(num, cur) : "—";
+    if (submitBtn) submitBtn.textContent = valid ? `Add ${money(num, cur)} Credits` : "Enter Valid Amount";
+    document.querySelectorAll(`[data-credit-preset][data-prefix="${prefix}"]`).forEach((chip) => {
+      chip.classList.toggle("active", Number(chip.dataset.creditPreset) === num);
+    });
+  };
+
+  document.querySelectorAll(`[data-credit-preset][data-prefix="${prefix}"]`).forEach((chip) => {
+    chip.addEventListener("click", () => {
+      input.value = chip.dataset.creditPreset;
+      if (msgBox) msgBox.textContent = "";
+      syncUi();
+      input.focus();
+    });
+  });
+
+  input.addEventListener("input", () => {
+    if (msgBox) msgBox.textContent = "";
+    syncUi();
+  });
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const raw = String(input.value || "").trim();
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < minAmt || num > 500000) {
+      if (msgBox) msgBox.innerHTML = `<span style="color:#ef4444">Enter a custom amount between ${money(minAmt, cur)} and ${money(500000, cur)}.</span>`;
+      input.focus();
+      return;
+    }
+    const amtStr = num.toFixed(2);
+    showConfirm(
+      "Confirm Custom Credit Top-Up",
+      `<p>Credit to Wallet: <strong>${money(amtStr, cur)}</strong></p><p class="muted">Credits post to your immutable wallet ledger only after server-verified payment.</p>`,
+      async () => {
+        try {
+          const res = await apiFetch("/api/v2/billing/checkout", {
+            method: "POST",
+            body: JSON.stringify({
+              checkout_type: "wallet_topup",
+              topup_amount: amtStr,
+              currency: cur,
+              idempotency_key: `top_${me.org_id}_${amtStr}_${Date.now()}`,
+            }),
+          });
+          if (res.checkout?.checkout_url) {
+            window.location.href = res.checkout.checkout_url;
+          } else if (res.checkout?.order_id && res.checkout?.key_id) {
+            await openRazorpayOrder(res.checkout, res.transaction, bannerSlot, () => renderBillingWorkspace(contentEl, me, { rerender }));
+          } else if (msgBox) {
+            msgBox.textContent = res.checkout?.order_id
+              ? `Order ${res.checkout.order_id} created; awaiting gateway confirmation.`
+              : (res.checkout?.limitation || "Checkout initiated.");
+          }
+        } catch (err) {
+          if (msgBox) msgBox.innerHTML = `<span style="color:#ef4444">${esc(err.message)}</span>`;
+          throw err;
+        }
+      }
+    );
+  });
 }
 
 export async function renderBillingWorkspace(contentEl, me, { rerender } = {}) {
@@ -82,11 +214,11 @@ export async function renderBillingWorkspace(contentEl, me, { rerender } = {}) {
   contentEl.innerHTML = `
     <div id="billing-banner-slot"></div>
     ${wallet.low_balance_warning ? `
-      <div class="card" style="border-left:4px solid #f59e0b;margin-bottom:16px">
+      <div class="vk-billing-banner" role="alert">
         <strong>Low Balance Warning:</strong> Available balance is ${money(wallet.available_balance, wallet.currency)}
-        (threshold ${money(wallet.low_balance_threshold, wallet.currency)}). Add credits to avoid campaign interruptions.
+        (threshold ${money(wallet.low_balance_threshold, wallet.currency)}). Add credits below to avoid campaign interruptions.
       </div>` : ""}
-    <div class="card" style="padding:12px 16px;margin-bottom:16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+    <div class="card vk-billing-nav">
       <div style="display:flex;flex-wrap:wrap;gap:8px">
         ${subTabs.map(([id, label]) => `
           <button type="button" class="btn btn-sm ${subTab === id ? "btn-primary btn-voicely btn-voicely--soft" : "btn-secondary"}" data-billing-subtab="${id}">
@@ -171,47 +303,55 @@ export async function renderBillingWorkspace(contentEl, me, { rerender } = {}) {
   async function renderSubTab() {
     if (!bodyEl) return;
     if (subTab === "overview") {
+      const voiceRate = cur === "USD" ? pricing.voice_per_min_usd : pricing.voice_per_min_inr;
       bodyEl.innerHTML = `
-        <div class="metric-strip card">
-          <div class="metric-cell">
-            <span class="section-label">Plan &amp; Status</span>
-            <strong class="metric-value">${esc(plan.name || "Starter")}</strong>
-            <span class="metric-meta"><span class="tag ${sub.status === "active" ? "tag-ok" : "tag-muted"}">${esc(sub.status || "active")}</span></span>
+        <div class="vk-billing-kpi-grid">
+          <div class="vk-billing-stat">
+            <span class="vk-billing-stat-label">Plan &amp; Status</span>
+            <strong class="vk-billing-stat-value">${esc(plan.name || "Starter")}</strong>
+            <span class="vk-billing-stat-meta"><span class="tag ${sub.status === "active" ? "tag-ok" : "tag-muted"}">${esc(sub.status || "active")}</span></span>
           </div>
-          <div class="metric-cell">
-            <span class="section-label">Available Balance</span>
-            <strong class="metric-value">${money(wallet.available_balance, wallet.currency)}</strong>
-            <span class="metric-meta">Reserved: ${money(wallet.reserved_balance, wallet.currency)}</span>
+          <div class="vk-billing-stat">
+            <span class="vk-billing-stat-label">Available Balance</span>
+            <strong class="vk-billing-stat-value">${money(wallet.available_balance, wallet.currency)}</strong>
+            <span class="vk-billing-stat-meta">Reserved: ${money(wallet.reserved_balance, wallet.currency)}</span>
           </div>
-          <div class="metric-cell">
-            <span class="section-label">Included Minutes</span>
-            <strong class="metric-value">${esc(summary.minutes_used)} / ${esc(summary.included_minutes)}</strong>
-            <span class="metric-meta">Remaining: ${esc(summary.remaining_minutes)} · Overage: ${esc(summary.overage_minutes)}m</span>
+          <div class="vk-billing-stat">
+            <span class="vk-billing-stat-label">Included Minutes</span>
+            <strong class="vk-billing-stat-value">${esc(summary.minutes_used)} / ${esc(summary.included_minutes)}</strong>
+            <span class="vk-billing-stat-meta">Remaining: ${esc(summary.remaining_minutes)} · Overage: ${esc(summary.overage_minutes)}m</span>
           </div>
-          <div class="metric-cell">
-            <span class="section-label">Est. Current Bill</span>
-            <strong class="metric-value">${money(summary.current_estimated_bill, cur)}</strong>
-            <span class="metric-meta">Calls: ${esc(summary.calls_this_month)} · Failed: ${esc(summary.failed_calls)}</span>
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:20px">
-          <div class="card"><div class="section-label">Connected Minutes</div><strong>${esc(summary.total_connected_minutes)} min</strong><div class="muted">Avg duration: ${esc(summary.avg_call_duration_seconds)}s</div></div>
-          <div class="card"><div class="section-label">Provider Costs</div><strong>${money(summary.provider_costs, cur)}</strong><div class="muted">STT + TTS + LLM + Telco</div></div>
-          <div class="card"><div class="section-label">Platform Fees</div><strong>${money(summary.platform_fees, cur)}</strong><div class="muted">Rounding: ${esc(pricing.rounding_policy || "6_second")}</div></div>
-          <div class="card"><div class="section-label">Number Rentals</div><strong>${money(summary.number_rental_charges, cur)}</strong><div class="muted">Effective voice: ${money(pricing.voice_per_min_inr, "INR")}/min</div></div>
-        </div>
-        <div class="card" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">
-          <div>
-            <strong>Need more minutes or calling credits?</strong>
-            <div class="muted">All plan &amp; wallet transactions use backend-verified rates (${esc(cur)} · Tax ${esc(pricing.tax_rate_pct || 0)}% ${esc(pricing.tax_display_mode || "exclusive")}).</div>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn btn-primary btn-voicely btn-sm" id="ov-go-plans">Manage Plan</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="ov-go-wallet">Top Up Wallet</button>
-            ${isAdmin ? `<button type="button" class="btn btn-secondary btn-sm" id="ov-open-portal">Billing Portal</button>` : ""}
+          <div class="vk-billing-stat">
+            <span class="vk-billing-stat-label">Est. Current Bill</span>
+            <strong class="vk-billing-stat-value">${money(summary.current_estimated_bill, cur)}</strong>
+            <span class="vk-billing-stat-meta">Calls: ${esc(summary.calls_this_month)} · Failed: ${esc(summary.failed_calls)}</span>
           </div>
         </div>
+        <div class="vk-billing-breakdown">
+          <div class="vk-billing-mini">
+            <span class="vk-billing-stat-label">Connected Minutes</span>
+            <strong class="vk-billing-mini-value">${esc(summary.total_connected_minutes)} min</strong>
+            <span class="vk-billing-stat-meta">Avg duration: ${esc(summary.avg_call_duration_seconds)}s</span>
+          </div>
+          <div class="vk-billing-mini">
+            <span class="vk-billing-stat-label">Provider Costs</span>
+            <strong class="vk-billing-mini-value">${money(summary.provider_costs, cur)}</strong>
+            <span class="vk-billing-stat-meta">STT + TTS + LLM + Telco</span>
+          </div>
+          <div class="vk-billing-mini">
+            <span class="vk-billing-stat-label">Platform Fees</span>
+            <strong class="vk-billing-mini-value">${money(summary.platform_fees, cur)}</strong>
+            <span class="vk-billing-stat-meta">Rounding: ${esc(pricing.rounding_policy || "6_second")}</span>
+          </div>
+          <div class="vk-billing-mini">
+            <span class="vk-billing-stat-label">Number Rentals</span>
+            <strong class="vk-billing-mini-value">${money(summary.number_rental_charges, cur)}</strong>
+            <span class="vk-billing-stat-meta">Voice rate: ${money(voiceRate, cur)}/min</span>
+          </div>
+        </div>
+        ${renderCreditAdderHtml("ov-topup", { cur, isAdmin, gw, pricing, showSecondaryActions: true })}
       `;
+      bindCreditAdderHandlers("ov-topup", { cur, me, contentEl, rerender, bannerSlot, showConfirm });
       document.getElementById("ov-go-plans")?.addEventListener("click", () => {
         window.__voicelyBillingSubTab = "plans";
         renderBillingWorkspace(contentEl, me, { rerender });
@@ -318,31 +458,35 @@ export async function renderBillingWorkspace(contentEl, me, { rerender } = {}) {
     } else if (subTab === "wallet") {
       const { ledger = [] } = await apiFetch("/api/v2/billing/ledger");
       bodyEl.innerHTML = `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-bottom:20px">
-          <div class="card">
-            <h3 style="margin:0 0 8px">Wallet Credits</h3>
-            <div style="font-size:28px;font-weight:700">${money(wallet.available_balance, wallet.currency)}</div>
-            <p class="muted">Reserved: ${money(wallet.reserved_balance, wallet.currency)} · Credit limit: ${money(wallet.credit_limit, wallet.currency)}</p>
-            ${isAdmin ? `
-              <form id="wallet-topup-form" style="margin-top:12px;display:grid;gap:8px">
-                <label class="field"><span>Add Credits (${esc(cur)})</span><input class="input" type="number" min="50" step="10" name="amount" value="500" required /></label>
-                <button class="btn btn-primary btn-voicely btn-sm" type="submit">Proceed to Checkout</button>
-              </form>
-              <div id="topup-msg" class="muted" style="margin-top:8px"></div>
-            ` : ""}
+        <div class="vk-billing-kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+          <div class="vk-billing-stat">
+            <span class="vk-billing-stat-label">Available Balance</span>
+            <strong class="vk-billing-stat-value">${money(wallet.available_balance, wallet.currency)}</strong>
+            <span class="vk-billing-stat-meta">Ready for calls</span>
           </div>
-          <div class="card">
-            <h3 style="margin:0 0 8px">Auto-Recharge &amp; Thresholds</h3>
-            ${isAdmin ? `
-              <form id="auto-recharge-form" style="display:grid;gap:8px">
-                <label class="field"><span>Low Balance Warning (${esc(cur)})</span><input class="input" name="low_balance_threshold" type="number" step="10" value="${esc(wallet.low_balance_threshold || 100)}" /></label>
-                <label class="field"><span>Auto-Recharge Amount</span><input class="input" name="amount" type="number" step="10" value="${esc(wallet.auto_recharge_amount || 0)}" /></label>
-                <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="enabled" ${wallet.auto_recharge_enabled ? "checked" : ""} /> <span>Enable auto-recharge notifications</span></label>
-                <button class="btn btn-secondary btn-sm" type="submit">Save Wallet Rules</button>
-              </form>
-              <div id="auto-recharge-msg" class="muted" style="margin-top:8px"></div>
-            ` : `<p class="muted">Low balance warning at ${money(wallet.low_balance_threshold, wallet.currency)}.</p>`}
+          <div class="vk-billing-stat">
+            <span class="vk-billing-stat-label">Reserved Credits</span>
+            <strong class="vk-billing-stat-value">${money(wallet.reserved_balance, wallet.currency)}</strong>
+            <span class="vk-billing-stat-meta">Held for active calls</span>
           </div>
+          <div class="vk-billing-stat">
+            <span class="vk-billing-stat-label">Credit Limit</span>
+            <strong class="vk-billing-stat-value">${money(wallet.credit_limit, wallet.currency)}</strong>
+            <span class="vk-billing-stat-meta">Low alert at ${money(wallet.low_balance_threshold, wallet.currency)}</span>
+          </div>
+        </div>
+        ${renderCreditAdderHtml("wallet-topup", { cur, isAdmin, gw, pricing, showSecondaryActions: false })}
+        <div class="card vk-billing-credit-card">
+          <h3 style="margin:0 0 10px">Auto-Recharge &amp; Thresholds</h3>
+          ${isAdmin ? `
+            <form id="auto-recharge-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;align-items:end">
+              <label class="field"><span>Low Balance Warning (${esc(cur)})</span><input class="input" name="low_balance_threshold" type="number" step="10" value="${esc(wallet.low_balance_threshold || 100)}" /></label>
+              <label class="field"><span>Auto-Recharge Amount</span><input class="input" name="amount" type="number" step="10" value="${esc(wallet.auto_recharge_amount || 0)}" /></label>
+              <label style="display:flex;gap:8px;align-items:center;min-height:38px"><input type="checkbox" name="enabled" ${wallet.auto_recharge_enabled ? "checked" : ""} /> <span>Enable auto-recharge alerts</span></label>
+              <button class="btn btn-secondary btn-sm" type="submit">Save Wallet Rules</button>
+            </form>
+            <div id="auto-recharge-msg" class="muted" style="margin-top:8px"></div>
+          ` : `<p class="muted">Low balance warning at ${money(wallet.low_balance_threshold, wallet.currency)}.</p>`}
         </div>
         <div class="card">
           <h3 style="margin:0 0 12px">Immutable Credit Ledger (${ledger.length})</h3>
@@ -367,32 +511,7 @@ export async function renderBillingWorkspace(contentEl, me, { rerender } = {}) {
         </div>
       `;
 
-      document.getElementById("wallet-topup-form")?.addEventListener("submit", (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        const amt = String(fd.get("amount") || "0");
-        const msgBox = document.getElementById("topup-msg");
-        showConfirm("Confirm Credit Top-Up", `<p>Top-up amount: <strong>${money(amt, cur)}</strong></p><p class="muted">Credits are posted only after payment confirmation.</p>`, async () => {
-          try {
-            const res = await apiFetch("/api/v2/billing/checkout", {
-              method: "POST",
-              body: JSON.stringify({ checkout_type: "wallet_topup", topup_amount: amt, currency: cur, idempotency_key: `top_${me.org_id}_${amt}_${Date.now()}` }),
-            });
-            if (res.checkout?.checkout_url) {
-              window.location.href = res.checkout.checkout_url;
-            } else if (res.checkout?.order_id && res.checkout?.key_id) {
-              await openRazorpayOrder(res.checkout, res.transaction, bannerSlot, () => renderBillingWorkspace(contentEl, me, { rerender }));
-            } else if (msgBox) {
-              msgBox.textContent = res.checkout?.order_id
-                ? `Order ${res.checkout.order_id} created; awaiting gateway confirmation.`
-                : (res.checkout?.limitation || "Checkout initiated.");
-            }
-          } catch (err) {
-            if (msgBox) msgBox.innerHTML = `<span style="color:#ef4444">${esc(err.message)}</span>`;
-            throw err;
-          }
-        });
-      });
+      bindCreditAdderHandlers("wallet-topup", { cur, me, contentEl, rerender, bannerSlot, showConfirm });
 
       document.getElementById("auto-recharge-form")?.addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -430,11 +549,11 @@ export async function renderBillingWorkspace(contentEl, me, { rerender } = {}) {
         const slot = document.getElementById("usage-results");
         if (!slot) return;
         slot.innerHTML = `
-          <div class="metric-strip card" style="margin-bottom:16px">
-            <div class="metric-cell"><span class="section-label">Calls</span><strong class="metric-value">${esc(u.count)}</strong></div>
-            <div class="metric-cell"><span class="section-label">Billable Time</span><strong class="metric-value">${esc(u.total_billable_minutes)} min</strong><span class="metric-meta">${esc(u.total_billable_seconds)} sec</span></div>
-            <div class="metric-cell"><span class="section-label">Total Charge</span><strong class="metric-value">${money(u.total_charge, cur)}</strong></div>
-            <div class="metric-cell"><span class="section-label">Avg Cost / Min</span><strong class="metric-value">${u.average_cost_per_minute !== null ? money(u.average_cost_per_minute, cur) : "—"}</strong><span class="metric-meta">From actual charges</span></div>
+          <div class="vk-billing-kpi-grid">
+            <div class="vk-billing-stat"><span class="vk-billing-stat-label">Calls</span><strong class="vk-billing-stat-value">${esc(u.count)}</strong></div>
+            <div class="vk-billing-stat"><span class="vk-billing-stat-label">Billable Time</span><strong class="vk-billing-stat-value">${esc(u.total_billable_minutes)} min</strong><span class="vk-billing-stat-meta">${esc(u.total_billable_seconds)} sec</span></div>
+            <div class="vk-billing-stat"><span class="vk-billing-stat-label">Total Charge</span><strong class="vk-billing-stat-value">${money(u.total_charge, cur)}</strong></div>
+            <div class="vk-billing-stat"><span class="vk-billing-stat-label">Avg Cost / Min</span><strong class="vk-billing-stat-value">${u.average_cost_per_minute !== null ? money(u.average_cost_per_minute, cur) : "—"}</strong><span class="vk-billing-stat-meta">From actual charges</span></div>
           </div>
           <div class="card"><div class="table-wrap"><table class="data-table">
             <thead><tr><th>Call ID</th><th>Provider</th><th>Seconds</th><th>Policy</th><th>Provider Cost</th><th>Platform Fee</th><th>Total</th><th>Status</th></tr></thead>

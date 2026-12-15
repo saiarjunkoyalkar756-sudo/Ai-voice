@@ -5,12 +5,14 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import secrets
 import threading
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from auth import create_access_token, decode_token_payload, require_auth_context
+from backend.supabase_store import get_saas_supabase, rows as sb_rows
 from backend.tenancy import require_org_context, require_org_roles
 from tenancy import AuthContext
 
@@ -110,7 +112,7 @@ class ApiKeyStore:
         now = datetime.now(timezone.utc)
         expires_at = (now + timedelta(days=expires_in_days)).isoformat() if expires_in_days and expires_in_days > 0 else None
         rec = {
-            "id": secrets.token_hex(8),
+            "id": str(uuid.uuid4()),
             "org_id": org_id,
             "name": (name or "Default Key").strip(),
             "prefix": raw[:14],
@@ -122,25 +124,51 @@ class ApiKeyStore:
             "created_at": now.isoformat(),
             "revoked": False,
         }
+        sb = get_saas_supabase()
+        if sb:
+            try:
+                sb.table("api_keys").insert(rec).execute()
+            except Exception:
+                pass
         with self._lock:
             self._keys[rec["id"]] = rec
         return {**{k: v for k, v in rec.items() if k != "key_hash"}, "api_key": raw}
 
     def list_keys(self, org_id: str) -> list[dict[str, Any]]:
+        merged: dict[str, dict[str, Any]] = {}
+        sb = get_saas_supabase()
+        if sb:
+            try:
+                res = sb.table("api_keys").select("id,org_id,name,prefix,scopes,ip_allowlist,expires_at,last_used_at,created_at,revoked").eq("org_id", org_id).eq("revoked", False).execute()
+                for r in sb_rows(res):
+                    merged[str(r["id"])] = r
+            except Exception:
+                pass
         with self._lock:
-            return [
-                {k: v for k, v in r.items() if k != "key_hash"}
-                for r in self._keys.values()
-                if r["org_id"] == org_id and not r["revoked"]
-            ]
+            for r in self._keys.values():
+                if r["org_id"] == org_id:
+                    if r["revoked"]:
+                        merged.pop(r["id"], None)
+                    else:
+                        merged[r["id"]] = {k: v for k, v in r.items() if k != "key_hash"}
+        return list(merged.values())
 
     def revoke_key(self, org_id: str, key_id: str) -> bool:
+        found = False
         with self._lock:
             rec = self._keys.get(key_id)
-            if not rec or rec["org_id"] != org_id:
-                return False
-            rec["revoked"] = True
-            return True
+            if rec and rec["org_id"] == org_id:
+                rec["revoked"] = True
+                found = True
+        sb = get_saas_supabase()
+        if sb:
+            try:
+                res = sb.table("api_keys").update({"revoked": True}).eq("org_id", org_id).eq("id", key_id).execute()
+                if sb_rows(res):
+                    found = True
+            except Exception:
+                pass
+        return found
 
     def verify_key(
         self,
@@ -152,24 +180,41 @@ class ApiKeyStore:
     ) -> bool:
         digest = _hash_token(raw_key or "")
         now = datetime.now(timezone.utc)
+        candidates: list[dict[str, Any]] = []
         with self._lock:
-            for r in self._keys.values():
-                if r["org_id"] != org_id or r["revoked"] or r["key_hash"] != digest:
-                    continue
-                if r.get("expires_at"):
-                    try:
-                        exp = datetime.fromisoformat(str(r["expires_at"]))
-                        if exp < now:
-                            return False
-                    except Exception:
+            candidates = [r for r in self._keys.values() if r["org_id"] == org_id and not r["revoked"] and r["key_hash"] == digest]
+        if not candidates:
+            sb = get_saas_supabase()
+            if sb:
+                try:
+                    res = sb.table("api_keys").select("*").eq("org_id", org_id).eq("key_hash", digest).eq("revoked", False).limit(1).execute()
+                    candidates = sb_rows(res)
+                except Exception:
+                    candidates = []
+        for r in candidates:
+            if r.get("expires_at"):
+                try:
+                    exp = datetime.fromisoformat(str(r["expires_at"]))
+                    if exp < now:
                         return False
-                if required_scope and required_scope not in (r.get("scopes") or []):
+                except Exception:
                     return False
-                allowlist = r.get("ip_allowlist") or []
-                if allowlist and client_ip and client_ip not in allowlist:
-                    return False
-                r["last_used_at"] = now.isoformat()
-                return True
+            if required_scope and required_scope not in (r.get("scopes") or []):
+                return False
+            allowlist = r.get("ip_allowlist") or []
+            if allowlist and client_ip and client_ip not in allowlist:
+                return False
+            now_iso = now.isoformat()
+            with self._lock:
+                if r["id"] in self._keys:
+                    self._keys[r["id"]]["last_used_at"] = now_iso
+            sb = get_saas_supabase()
+            if sb:
+                try:
+                    sb.table("api_keys").update({"last_used_at": now_iso}).eq("org_id", org_id).eq("id", r["id"]).execute()
+                except Exception:
+                    pass
+            return True
         return False
 
 

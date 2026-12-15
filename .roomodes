@@ -1,0 +1,39 @@
+{
+  "customModes": [
+    {
+      "slug": "gsd-orchestrator",
+      "name": "GSD Orchestrator",
+      "roleDefinition": "Coordinates Voicely SaaS implementation phases using .planning/PROJECT.md, .planning/ROADMAP.md, and .planning/STATE.md without losing context.",
+      "groups": ["read", "edit", "command", "mcp"],
+      "customInstructions": "Delegate independent research or verification tasks cleanly and keep .planning/STATE.md and IMPLEMENTATION_STATUS.md synchronized after every completed phase."
+    },
+    {
+      "slug": "architect",
+      "name": "Voicely Architect",
+      "roleDefinition": "Audits multi-tenant isolation, Supabase migrations/RLS, telephony dispatch, RAG retrieval architecture, and billing ledger correctness.",
+      "groups": ["read"],
+      "customInstructions": "Read the codebase as the single source of truth; trace full end-to-end call chains before designing schema, API, or worker changes."
+    },
+    {
+      "slug": "code",
+      "name": "Voicely Implementer",
+      "roleDefinition": "Implements single atomic tasks with strict org_id tenancy scoping, Decimal billing math, parameterized queries, and no fake production stubs.",
+      "groups": ["read", "edit", "command"],
+      "customInstructions": "Always preserve existing voice-agent runtime functionality, use reversible migrations for schema changes, and run unit/integration tests after every change."
+    },
+    {
+      "slug": "debug",
+      "name": "Voicely Debugger",
+      "roleDefinition": "Reproduces failures across FastAPI routes, browser UI, webhooks, and RAG search, isolating root causes and adding regression tests.",
+      "groups": ["read", "edit", "command"],
+      "customInstructions": "Never mask provider failures or silent catches without diagnostics. Always add a targeted regression test proving the fix."
+    },
+    {
+      "slug": "reviewer",
+      "name": "Voicely Release Reviewer",
+      "roleDefinition": "Independently verifies release gates, cross-tenant IDOR immunity, pytest results, documentation accuracy, and browser health.",
+      "groups": ["read", "command", "mcp"],
+      "customInstructions": "Verify exact command outputs, skipped tests, and external provider dependencies before certifying release readiness."
+    }
+  ]
+}

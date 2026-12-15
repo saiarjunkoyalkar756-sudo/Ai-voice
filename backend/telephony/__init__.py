@@ -178,8 +178,9 @@ class PhoneNumberStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._numbers: dict[str, dict[str, Any]] = {}
+        self._last_refresh = 0.0
         if get_saas_supabase():
-            self._refresh_from_supabase()
+            self._refresh_from_supabase(force=True)
         else:
             # Keep local development and tests useful without requiring a database.
             default_org = "00000000-0000-4000-8000-000000000001"
@@ -194,14 +195,42 @@ class PhoneNumberStore:
         except (ValueError, TypeError, AttributeError):
             return False
 
-    def _refresh_from_supabase(self) -> None:
+    def _refresh_from_supabase(self, *, force: bool = False) -> None:
+        import time
+
         supabase = get_saas_supabase()
         if not supabase:
+            return
+        now = time.monotonic()
+        if not force and self._numbers and (now - self._last_refresh) < 2.0:
             return
         result = supabase.table("phone_numbers").select("*").order("created_at").execute()
         records = {str(row["id"]): dict(row) for row in rows(result) if row.get("id")}
         with self._lock:
             self._numbers = records
+            self._last_refresh = time.monotonic()
+
+    @staticmethod
+    def _decorate_record(raw: dict[str, Any]) -> dict[str, Any]:
+        rec = dict(raw)
+        meta = dict(rec.get("provider_metadata") or {})
+        raw_price = rec.get("pool_price_inr") or meta.get("pool_price_inr") or rec.get("monthly_cost_inr")
+        try:
+            price_val = float(raw_price) if raw_price is not None else 549.0
+        except (TypeError, ValueError):
+            price_val = 549.0
+        if price_val <= 0:
+            price_val = 549.0
+        pool_listed = bool(rec["pool_listed"]) if rec.get("pool_listed") is not None else bool(meta.get("pool_listed", False))
+        status = str(rec.get("status") or "active")
+        rec["provider_metadata"] = meta
+        rec["pool_listed"] = pool_listed
+        rec["pool_price_inr"] = f"{price_val:.2f}"
+        rec["sarvam_app_id"] = str(rec.get("sarvam_app_id") or meta.get("sarvam_app_id") or "")
+        rec["sarvam_connection_id"] = str(rec.get("sarvam_connection_id") or meta.get("sarvam_connection_id") or rec.get("provider_sid") or "")
+        rec["from_pool"] = bool(meta.get("from_pool", False) or pool_listed)
+        rec["available_for_purchase"] = bool(not rec.get("org_id") and pool_listed and status in {"available", "pending"})
+        return rec
 
     def _register_memory(
         self,
@@ -210,6 +239,12 @@ class PhoneNumberStore:
         provider: str,
         country: str,
         assigned_agent_id: str | None,
+        *,
+        status: str = "active",
+        pool_listed: bool = False,
+        pool_price_inr: str = "549.00",
+        sarvam_app_id: str = "",
+        sarvam_connection_id: str = "",
     ) -> dict[str, Any]:
         rec = {
             "id": str(uuid.uuid4()),
@@ -218,11 +253,20 @@ class PhoneNumberStore:
             "provider": provider,
             "country": country,
             "assigned_agent_id": assigned_agent_id,
-            "status": "active",
+            "status": status,
+            "provider_sid": sarvam_connection_id,
+            "monthly_cost_inr": pool_price_inr,
+            "provider_metadata": {
+                "pool_listed": pool_listed,
+                "pool_price_inr": pool_price_inr,
+                "sarvam_app_id": sarvam_app_id,
+                "sarvam_connection_id": sarvam_connection_id,
+                "from_pool": pool_listed,
+            },
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
         self._numbers[rec["id"]] = rec
-        return dict(rec)
+        return self._decorate_record(rec)
 
     def register_number(
         self,
@@ -272,10 +316,249 @@ class PhoneNumberStore:
         if get_saas_supabase():
             self._refresh_from_supabase()
         with self._lock:
-            rows = [dict(r) for r in self._numbers.values()]
+            items = [self._decorate_record(r) for r in self._numbers.values()]
         if org_id is not None:
-            rows = [r for r in rows if r.get("org_id") == org_id]
-        return rows
+            items = [r for r in items if r.get("org_id") == org_id]
+        return items
+
+    def list_pool_numbers(self, *, include_all: bool = False) -> list[dict[str, Any]]:
+        if get_saas_supabase():
+            self._refresh_from_supabase()
+        with self._lock:
+            items = [self._decorate_record(r) for r in self._numbers.values()]
+        if include_all:
+            return items
+        return [r for r in items if r.get("available_for_purchase")]
+
+    def get_pool_number(self, number_id: str) -> dict[str, Any] | None:
+        if get_saas_supabase():
+            self._refresh_from_supabase()
+        with self._lock:
+            rec = self._numbers.get(str(number_id))
+            return self._decorate_record(rec) if rec else None
+
+    def admin_post_pool_number(
+        self,
+        *,
+        e164_number: str,
+        provider: str = "sarvam_vobiz",
+        country: str = "IN",
+        price_inr: str = "549.00",
+        sarvam_app_id: str = "",
+        sarvam_connection_id: str = "",
+        available: bool = True,
+    ) -> dict[str, Any]:
+        if provider not in PROVIDERS:
+            raise ValueError(f"Unsupported telephony provider '{provider}'")
+        normalized = e164_number.strip()
+        if not re.fullmatch(r"\+[1-9]\d{7,14}", normalized):
+            raise ValueError("Phone number must be in E.164 format, for example +918064273365")
+        try:
+            price_val = float(price_inr)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Pool price must be a valid amount") from exc
+        if price_val <= 0:
+            raise ValueError("Pool price must be greater than zero")
+        clean_price = f"{price_val:.2f}"
+        meta = {
+            "pool_listed": available,
+            "pool_price_inr": clean_price,
+            "sarvam_app_id": sarvam_app_id.strip(),
+            "sarvam_connection_id": sarvam_connection_id.strip(),
+            "from_pool": True,
+        }
+        supabase = get_saas_supabase()
+        if supabase:
+            try:
+                payload = {
+                    "org_id": None,
+                    "e164_number": normalized,
+                    "provider": provider,
+                    "provider_sid": sarvam_connection_id.strip(),
+                    "country": country,
+                    "assigned_agent_id": None,
+                    "status": "pending" if available else "released",
+                    "monthly_cost_inr": clean_price,
+                    "provider_metadata": meta,
+                }
+                result = supabase.table("phone_numbers").insert(payload).execute()
+                inserted = rows(result)
+                if not inserted:
+                    raise ValueError("Pool number was not saved")
+                self._refresh_from_supabase(force=True)
+                return self._decorate_record(inserted[0])
+            except ValueError:
+                raise
+            except Exception as exc:
+                msg = str(exc).lower()
+                if "duplicate" in msg or "unique" in msg:
+                    raise ValueError(f"Number {normalized} already exists in pool/inventory") from exc
+                raise ValueError("Unable to save pool number in Supabase") from exc
+
+        with self._lock:
+            for existing in self._numbers.values():
+                if existing["e164_number"] == normalized:
+                    raise ValueError(f"Number {normalized} already exists in pool/inventory")
+            return self._register_memory(
+                None,
+                normalized,
+                provider,
+                country,
+                None,
+                status="available" if available else "released",
+                pool_listed=available,
+                pool_price_inr=clean_price,
+                sarvam_app_id=sarvam_app_id.strip(),
+                sarvam_connection_id=sarvam_connection_id.strip(),
+            )
+
+    def admin_update_pool_listing(
+        self,
+        number_id: str,
+        *,
+        available: bool,
+        price_inr: str = "549.00",
+        release_unassigned: bool = False,
+    ) -> dict[str, Any] | None:
+        try:
+            price_val = float(price_inr)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Invalid price") from exc
+        if price_val <= 0:
+            raise ValueError("Pool price must be greater than zero")
+        clean_price = f"{price_val:.2f}"
+        if get_saas_supabase():
+            self._refresh_from_supabase(force=True)
+            with self._lock:
+                cur = self._numbers.get(str(number_id))
+            if not cur:
+                return None
+            if cur.get("org_id") is not None and not release_unassigned:
+                raise ValueError("Unassign/release the number from its current organization before listing in the public pool")
+            meta = dict(cur.get("provider_metadata") or {})
+            meta["pool_listed"] = available
+            meta["pool_price_inr"] = clean_price
+            meta["from_pool"] = True
+            update_payload: dict[str, Any] = {
+                "monthly_cost_inr": clean_price,
+                "provider_metadata": meta,
+                "status": "pending" if available else "released",
+            }
+            if release_unassigned:
+                update_payload["org_id"] = None
+                update_payload["assigned_agent_id"] = None
+            res = get_saas_supabase().table("phone_numbers").update(update_payload).eq("id", number_id).execute()
+            updated = rows(res)
+            if updated:
+                self._refresh_from_supabase(force=True)
+                return self._decorate_record(updated[0])
+            return None
+
+        with self._lock:
+            cur = self._numbers.get(str(number_id))
+            if not cur:
+                return None
+            if cur.get("org_id") is not None and not release_unassigned:
+                raise ValueError("Unassign/release the number from its current organization before listing in the public pool")
+            if release_unassigned:
+                cur["org_id"] = None
+                cur["assigned_agent_id"] = None
+            meta = dict(cur.get("provider_metadata") or {})
+            meta["pool_listed"] = available
+            meta["pool_price_inr"] = clean_price
+            meta["from_pool"] = True
+            cur["provider_metadata"] = meta
+            cur["monthly_cost_inr"] = clean_price
+            cur["status"] = "available" if available else "released"
+            return self._decorate_record(cur)
+
+    def claim_pool_number(
+        self,
+        number_id: str,
+        org_id: str,
+        *,
+        assigned_agent_id: str | None = None,
+    ) -> dict[str, Any]:
+        supabase = get_saas_supabase()
+        if supabase:
+            self._refresh_from_supabase(force=True)
+            with self._lock:
+                cur = self._numbers.get(str(number_id))
+                dec = self._decorate_record(cur) if cur else None
+            if not dec or not dec.get("available_for_purchase"):
+                raise ValueError("Number is no longer available in the Voicely pool")
+            if assigned_agent_id and not self._is_uuid(assigned_agent_id):
+                raise ValueError("Agent ID must be a valid UUID")
+            meta = dict(dec.get("provider_metadata") or {})
+            meta["pool_listed"] = False
+            meta["from_pool"] = True
+            meta["purchased_at"] = datetime.now(timezone.utc).isoformat()
+            update_payload: dict[str, Any] = {
+                "org_id": org_id if self._is_uuid(org_id) else None,
+                "assigned_agent_id": assigned_agent_id,
+                "status": "active",
+                "provider_metadata": meta,
+            }
+            res = supabase.table("phone_numbers").update(update_payload).eq("id", number_id).is_("org_id", "null").execute()
+            claimed = rows(res)
+            if not claimed:
+                raise ValueError("Number was just purchased by another workspace")
+            self._refresh_from_supabase(force=True)
+            return self._decorate_record(claimed[0])
+
+        with self._lock:
+            cur = self._numbers.get(str(number_id))
+            if not cur:
+                raise ValueError("Pool number not found")
+            dec = self._decorate_record(cur)
+            if not dec.get("available_for_purchase"):
+                raise ValueError("Number is no longer available in the Voicely pool")
+            meta = dict(cur.get("provider_metadata") or {})
+            meta["pool_listed"] = False
+            meta["from_pool"] = True
+            meta["purchased_at"] = datetime.now(timezone.utc).isoformat()
+            cur["org_id"] = org_id
+            cur["assigned_agent_id"] = assigned_agent_id
+            cur["status"] = "active"
+            cur["provider_metadata"] = meta
+            return self._decorate_record(cur)
+
+    def release_pool_number_to_pool(self, org_id: str, number_id: str) -> dict[str, Any] | None:
+        if get_saas_supabase():
+            self._refresh_from_supabase(force=True)
+            with self._lock:
+                cur = self._numbers.get(str(number_id))
+            if not cur or str(cur.get("org_id") or "") != str(org_id):
+                return None
+            meta = dict(cur.get("provider_metadata") or {})
+            meta["pool_listed"] = True
+            meta["from_pool"] = True
+            res = get_saas_supabase().table("phone_numbers").update(
+                {
+                    "org_id": None,
+                    "assigned_agent_id": None,
+                    "status": "pending",
+                    "provider_metadata": meta,
+                }
+            ).eq("id", number_id).eq("org_id", org_id).execute()
+            updated = rows(res)
+            if updated:
+                self._refresh_from_supabase(force=True)
+                return self._decorate_record(updated[0])
+            return None
+
+        with self._lock:
+            cur = self._numbers.get(str(number_id))
+            if not cur or str(cur.get("org_id") or "") != str(org_id):
+                return None
+            meta = dict(cur.get("provider_metadata") or {})
+            meta["pool_listed"] = True
+            meta["from_pool"] = True
+            cur["org_id"] = None
+            cur["assigned_agent_id"] = None
+            cur["status"] = "available"
+            cur["provider_metadata"] = meta
+            return self._decorate_record(cur)
 
     def assign_agent(self, org_id: str, number_id: str, agent_id: str | None) -> dict[str, Any] | None:
         if get_saas_supabase():
@@ -284,7 +567,7 @@ class PhoneNumberStore:
             result = get_saas_supabase().table("phone_numbers").update({"assigned_agent_id": agent_id}).eq("id", number_id).eq("org_id", org_id).execute()
             updated = rows(result)
             if updated:
-                self._refresh_from_supabase()
+                self._refresh_from_supabase(force=True)
                 return updated[0]
             return None
         with self._lock:
@@ -301,7 +584,7 @@ class PhoneNumberStore:
             result = get_saas_supabase().table("phone_numbers").update({"status": status}).eq("id", number_id).eq("org_id", org_id).execute()
             updated = rows(result)
             if updated:
-                self._refresh_from_supabase()
+                self._refresh_from_supabase(force=True)
                 return updated[0]
             return None
         with self._lock:
@@ -316,7 +599,7 @@ class PhoneNumberStore:
             result = get_saas_supabase().table("phone_numbers").delete().eq("id", number_id).eq("org_id", org_id).execute()
             deleted = bool(rows(result))
             if deleted:
-                self._refresh_from_supabase()
+                self._refresh_from_supabase(force=True)
             return deleted
         with self._lock:
             rec = self._numbers.get(number_id)
@@ -400,10 +683,47 @@ async def list_telephony_providers(_ctx: AuthContext = Depends(require_org_conte
 
 
 @router.get("/numbers")
-async def list_org_numbers(ctx: AuthContext = Depends(require_org_context)):
+def list_org_numbers(ctx: AuthContext = Depends(require_org_context)):
     org_id = None if ctx.is_superadmin else str(ctx.org_id or "")
     items = phone_number_store.list_numbers(org_id=org_id)
+    if org_id is None:
+        items = [r for r in items if r.get("org_id")]
     return {"numbers": items, "count": len(items)}
+
+
+class AdminPostPoolNumberBody(BaseModel):
+    e164_number: str
+    provider: str = "sarvam_vobiz"
+    country: str = "IN"
+    price_inr: str = "549.00"
+    sarvam_app_id: str = ""
+    sarvam_connection_id: str = ""
+    available: bool = True
+
+
+class AdminUpdatePoolNumberBody(BaseModel):
+    available: bool = True
+    price_inr: str = "549.00"
+    release_unassigned: bool = False
+
+
+@router.get("/pool")
+def list_available_pool_numbers(_ctx: AuthContext = Depends(require_org_context)):
+    items = phone_number_store.list_pool_numbers(include_all=False)
+    public_items = [
+        {
+            "id": r["id"],
+            "e164_number": r["e164_number"],
+            "provider": r["provider"],
+            "country": r["country"],
+            "status": "available",
+            "pool_price_inr": r["pool_price_inr"],
+            "currency": "INR",
+            "tax_inclusive": True,
+        }
+        for r in items
+    ]
+    return {"numbers": public_items, "count": len(public_items)}
 
 
 @router.post("/numbers", status_code=201)
@@ -547,4 +867,44 @@ async def trigger_sarvam_outbound(
 
 @admin_router.get("/numbers")
 async def admin_all_numbers(_ctx: AuthContext = Depends(require_superadmin)):
-    return {"numbers": phone_number_store.list_numbers(org_id=None)}
+    return {"numbers": phone_number_store.list_pool_numbers(include_all=True)}
+
+
+@admin_router.post("/pool", status_code=201)
+async def admin_post_pool_number(
+    body: AdminPostPoolNumberBody,
+    _ctx: AuthContext = Depends(require_superadmin),
+):
+    try:
+        rec = phone_number_store.admin_post_pool_number(
+            e164_number=body.e164_number,
+            provider=body.provider,
+            country=body.country,
+            price_inr=body.price_inr,
+            sarvam_app_id=body.sarvam_app_id,
+            sarvam_connection_id=body.sarvam_connection_id,
+            available=body.available,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"number": rec}
+
+
+@admin_router.patch("/pool/{number_id}")
+async def admin_update_pool_number(
+    number_id: str,
+    body: AdminUpdatePoolNumberBody,
+    _ctx: AuthContext = Depends(require_superadmin),
+):
+    try:
+        rec = phone_number_store.admin_update_pool_listing(
+            number_id,
+            available=body.available,
+            price_inr=body.price_inr,
+            release_unassigned=body.release_unassigned,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not rec:
+        raise HTTPException(status_code=404, detail="Phone number not found")
+    return {"number": rec}

@@ -73,7 +73,7 @@ def test_migrator_up_and_down_mocked() -> None:
     mock_cur = MagicMock()
     mock_cur.fetchall.side_effect = [
         [],  # schema_migrations empty on up
-            [("008_platform_security_and_saas_parity",)],  # latest version on down
+            [("009_sarvam_number_pool_marketplace",)],  # latest version on down
     ]
     mock_conn = MagicMock()
     mock_conn.__enter__.return_value = mock_conn
@@ -90,6 +90,7 @@ def test_migrator_up_and_down_mocked() -> None:
             "006_crm_integrations",
             "007_billing_payments_ledger",
             "008_platform_security_and_saas_parity",
+            "009_sarvam_number_pool_marketplace",
         ]
         rolled = apply_down("postgresql://mock", steps=1)
-        assert rolled == ["008_platform_security_and_saas_parity"]
+        assert rolled == ["009_sarvam_number_pool_marketplace"]
