@@ -751,8 +751,14 @@ async def logout(request: Request):
 
 @app.get("/api/auth/google/config")
 async def google_auth_config():
-    """Return only the public Google client ID needed by the browser button."""
-    return {"configured": bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip()), "client_id": os.environ.get("GOOGLE_CLIENT_ID", "").strip()}
+    """Return public OAuth & registration feature flags needed by the login UI."""
+    is_prod = os.environ.get("ENVIRONMENT", "development").strip().lower() == "production"
+    allow_reg = os.environ.get("ALLOW_PUBLIC_REGISTRATION", "false").strip().lower() in {"1", "true", "yes"}
+    return {
+        "configured": bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip()),
+        "client_id": os.environ.get("GOOGLE_CLIENT_ID", "").strip(),
+        "public_registration_enabled": (not is_prod) or allow_reg,
+    }
 
 
 @app.post("/api/auth/google")

@@ -2776,6 +2776,14 @@ body.vk-login-page .vk-login-shell {
         return;
       }
       const config = await configResponse.json();
+      if (config.public_registration_enabled === false && tabRegister) {
+        tabRegister.hidden = true;
+        if (registerForm && !registerForm.hidden) {
+          hideAllForms();
+          loginForm.hidden = false;
+          setActiveTab(tabSignin);
+        }
+      }
       if (!config.configured || !config.client_id) {
         section.hidden = true;
         return;
