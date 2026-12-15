@@ -2609,7 +2609,7 @@ body.vk-login-page .vk-login-shell {
             <p class="vk-error" id="register-error" aria-live="polite"></p>
           </form>
 
-          <div id="google-signin-section" style="margin-top: 20px; text-align: center;">
+          <div id="google-signin-section" hidden style="margin-top: 20px; text-align: center;">
             <div class="vk-login-divider"><span>or continue with</span></div>
             <div id="google-signin-button" style="display:flex;justify-content:center;min-height:40px;"></div>
             <p id="google-signin-status" class="vk-error" style="margin-top:8px;"></p>
@@ -2771,11 +2771,16 @@ body.vk-login-page .vk-login-shell {
     if (!section || !button) return;
     try {
       const configResponse = await fetch("/api/auth/google/config", { credentials: "same-origin" });
-      const config = await configResponse.json();
-      if (!config.configured || !config.client_id) {
-        status.textContent = "Google sign-in will appear after it is configured by your administrator.";
+      if (!configResponse.ok) {
+        section.hidden = true;
         return;
       }
+      const config = await configResponse.json();
+      if (!config.configured || !config.client_id) {
+        section.hidden = true;
+        return;
+      }
+      section.hidden = false;
       await new Promise((resolve, reject) => {
         if (window.google?.accounts?.id) return resolve();
         const script = document.createElement("script");
@@ -2802,7 +2807,7 @@ body.vk-login-page .vk-login-shell {
       });
       window.google.accounts.id.renderButton(button, { theme: "outline", size: "large", width: 320, text: "continue_with" });
     } catch (err) {
-      status.textContent = err.message || "Google sign-in unavailable";
+      section.hidden = true;
     }
   }
   setupGoogleSignIn();
