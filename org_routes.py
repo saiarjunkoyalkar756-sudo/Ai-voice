@@ -188,8 +188,8 @@ def _require_org_admin(ctx: AuthContext, org_id: str) -> None:
 @router.post("/auth/register")
 def api_register(body: RegisterBody):
     import os
-    # SECURITY: Prevent unauthorized public self-registration in production
-    allow_reg = os.getenv("ALLOW_PUBLIC_REGISTRATION", "false").lower() in ("true", "1", "yes")
+    # Self-service SaaS registration is enabled unless explicitly disabled in production
+    allow_reg = os.getenv("ALLOW_PUBLIC_REGISTRATION", "true").lower() in ("true", "1", "yes")
     if not allow_reg and os.getenv("ENVIRONMENT", "development").lower() == "production":
         raise HTTPException(
             status_code=403,

@@ -131,3 +131,24 @@ def test_connected_campaign_worker_respects_dry_run_and_dnc(monkeypatch):
     )
     assert resp.status_code == 200
     assert resp.json()["result"]["dialed"] == 0
+
+
+def test_public_registration_and_google_config_flags(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("ALLOW_PUBLIC_REGISTRATION", raising=False)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-google-client.apps.googleusercontent.com")
+
+    cfg = client.get("/api/auth/google/config")
+    assert cfg.status_code == 200
+    assert cfg.json()["configured"] is True
+    assert cfg.json()["public_registration_enabled"] is True
+
+    monkeypatch.setenv("ALLOW_PUBLIC_REGISTRATION", "false")
+    cfg_blocked = client.get("/api/auth/google/config")
+    assert cfg_blocked.status_code == 200
+    assert cfg_blocked.json()["public_registration_enabled"] is False
+    reg_blocked = client.post(
+        "/api/auth/register",
+        json={"email": f"blocked_{uuid.uuid4().hex[:6]}@voicely.test", "password": "Password123!", "org_name": "Blocked Org"},
+    )
+    assert reg_blocked.status_code == 403

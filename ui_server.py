@@ -753,7 +753,7 @@ async def logout(request: Request):
 async def google_auth_config():
     """Return public OAuth & registration feature flags needed by the login UI."""
     is_prod = os.environ.get("ENVIRONMENT", "development").strip().lower() == "production"
-    allow_reg = os.environ.get("ALLOW_PUBLIC_REGISTRATION", "false").strip().lower() in {"1", "true", "yes"}
+    allow_reg = os.environ.get("ALLOW_PUBLIC_REGISTRATION", "true").strip().lower() in {"1", "true", "yes"}
     return {
         "configured": bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip()),
         "client_id": os.environ.get("GOOGLE_CLIENT_ID", "").strip(),
@@ -803,7 +803,7 @@ async def google_auth(request: Request):
     user = get_user_by_email(email)
     organization = None
     if not user:
-        if os.environ.get("ENVIRONMENT", "development").lower() == "production" and os.environ.get("ALLOW_PUBLIC_REGISTRATION", "false").lower() not in {"1", "true", "yes"}:
+        if os.environ.get("ENVIRONMENT", "development").lower() == "production" and os.environ.get("ALLOW_PUBLIC_REGISTRATION", "true").lower() not in {"1", "true", "yes"}:
             raise HTTPException(status_code=403, detail="Google account is not provisioned. Contact your administrator.")
         display_name = str(claims.get("name") or email.split("@", 1)[0])[:120]
         user, organization = register_user_with_org(
