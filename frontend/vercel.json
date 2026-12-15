@@ -2,7 +2,7 @@
   "cleanUrls": true,
   "headers": [
     {
-      "source": "/(login|crm|admin|login\\.html|client-crm/index\\.html|admin/index\\.html)",
+      "source": "/(login|crm|admin|client-crm|login\\.html|client-crm/index\\.html|admin/index\\.html)",
       "headers": [
         { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate" }
       ]
@@ -35,7 +35,11 @@
     },
     {
       "source": "/crm",
-      "destination": "/client-crm/index.html"
+      "destination": "/client-crm"
+    },
+    {
+      "source": "/crm/:path*",
+      "destination": "/client-crm"
     },
     {
       "source": "/dashboard",
