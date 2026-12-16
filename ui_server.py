@@ -59,7 +59,7 @@ if os.path.isdir(FRONTEND_DIR):
     for _d in ("brand", "lab", "audio"):
         _sub = os.path.join(FRONTEND_DIR, _d)
         if os.path.isdir(_sub):
-            app.mount(f"/{_d}", StaticFiles(directory=_sub), name=f"voicely_{_d}")
+            app.mount(f"/{_d}", StaticFiles(directory=_sub, html=(_d == "lab")), name=f"voicely_{_d}")
     _next_static = os.path.join(FRONTEND_DIR, "_next", "static")
     if os.path.isdir(_next_static):
         app.mount("/_next/static", StaticFiles(directory=_next_static), name="voicely_next_static")
@@ -117,6 +117,16 @@ _PUBLIC_PATHS = {
     "/pricing",
     "/platform",
     "/contact",
+    "/privacy",
+    "/terms",
+    "/security",
+    "/about",
+    "/careers",
+    "/blog",
+    "/customers",
+    "/solutions",
+    "/languages",
+    "/lab",
     "/api/auth/login",
     "/api/auth/logout",
     "/api/auth/register",
@@ -137,7 +147,7 @@ def _is_public_path(path: str) -> bool:
         return True
     if path.startswith("/api/webhooks/"):
         return True
-    if path.startswith(("/static/", "/_next/", "/brand/", "/lab/", "/audio/")):
+    if path.startswith(("/static/", "/_next/", "/brand/", "/lab/", "/audio/", "/solutions/", "/languages/")):
         return True
     if path.startswith("/api/local/"):
         try:
@@ -3647,16 +3657,26 @@ def _marketing_page(slug: str, sub_slug: str | None = None) -> HTMLResponse:
 @app.get("/terms", response_class=HTMLResponse)
 async def get_marketing_page(request: Request):
     marketing_slug = request.url.path.strip("/")
+    for candidate in (f"{marketing_slug}.html", f"{marketing_slug}/index.html"):
+        served = _serve_spa_html(candidate)
+        if served is not None:
+            return served
     return _marketing_page(marketing_slug)
 
 
 @app.get("/languages/{sub_slug}", response_class=HTMLResponse)
 async def get_language_page(sub_slug: str):
+    served = _serve_spa_html(f"languages/{sub_slug}.html")
+    if served is not None:
+        return served
     return _marketing_page("languages", sub_slug)
 
 
 @app.get("/solutions/{sub_slug}", response_class=HTMLResponse)
 async def get_solution_page(sub_slug: str):
+    served = _serve_spa_html(f"solutions/{sub_slug}.html")
+    if served is not None:
+        return served
     return _marketing_page("solutions", sub_slug)
 
 
