@@ -1,0 +1,15 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /crm
+Disallow: /client-crm
+Disallow: /dashboard
+Disallow: /tinglish-vk-realty/
+Disallow: /login
+Disallow: /demo
+Disallow: /lab
+Disallow: /thank-you
+Disallow: /whatsapp/
+
+Sitemap: https://voicelyai.in/sitemap.xml

@@ -1,0 +1,7 @@
+{
+  "name": "voicely-frontend",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/seo_build.mjs"
+  }
+}

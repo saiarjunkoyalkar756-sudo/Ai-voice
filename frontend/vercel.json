@@ -1,5 +1,23 @@
 {
   "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.voicelyai.in"
+        }
+      ],
+      "destination": "https://voicelyai.in/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/languages/explore",
+      "destination": "/languages",
+      "permanent": true
+    }
+  ],
   "headers": [
     {
       "source": "/(login|crm|admin|client-crm|login\\.html|client-crm/index\\.html|admin/index\\.html)",
@@ -96,6 +114,14 @@
     {
       "source": "/languages",
       "destination": "/languages/index.html"
+    },
+    {
+      "source": "/use-cases",
+      "destination": "/use-cases/index.html"
+    },
+    {
+      "source": "/thank-you",
+      "destination": "/thank-you.html"
     },
     {
       "source": "/lab",

@@ -15,6 +15,7 @@ from html import escape as html_escape
 from typing import Any, Optional
 from uuid import UUID
 from fastapi import FastAPI, Request, Depends, HTTPException, Query
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response, StreamingResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -125,8 +126,13 @@ _PUBLIC_PATHS = {
     "/blog",
     "/customers",
     "/solutions",
+    "/use-cases",
     "/languages",
     "/lab",
+    "/thank-you",
+    "/robots.txt",
+    "/sitemap.xml",
+    "/api/public/contact",
     "/api/auth/login",
     "/api/auth/logout",
     "/api/auth/register",
@@ -147,7 +153,7 @@ def _is_public_path(path: str) -> bool:
         return True
     if path.startswith("/api/webhooks/"):
         return True
-    if path.startswith(("/static/", "/_next/", "/brand/", "/lab/", "/audio/", "/shared/", "/solutions/", "/languages/")):
+    if path.startswith(("/static/", "/_next/", "/brand/", "/lab/", "/audio/", "/shared/", "/solutions/", "/languages/", "/use-cases/", "/blog/")):
         return True
     if path.startswith("/api/local/"):
         try:
@@ -2793,6 +2799,7 @@ DEMO_PAGE_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
   <link rel="icon" type="image/png" href="/static/favicon.png">
   <link rel="apple-touch-icon" href="/static/favicon.png">
   <title>AI Voice Demo — Voicely</title>
@@ -3646,8 +3653,61 @@ def _marketing_page(slug: str, sub_slug: str | None = None) -> HTMLResponse:
 </main></body></html>""")
 
 
+@app.get("/robots.txt")
+async def get_robots_txt():
+    path = os.path.join(FRONTEND_DIR, "robots.txt")
+    if os.path.isfile(path):
+        return FileResponse(path, media_type="text/plain")
+    return PlainTextResponse("User-agent: *\nAllow: /\n", media_type="text/plain")
+
+
+@app.get("/sitemap.xml")
+async def get_sitemap_xml():
+    path = os.path.join(FRONTEND_DIR, "sitemap.xml")
+    if os.path.isfile(path):
+        return FileResponse(path, media_type="application/xml")
+    raise HTTPException(status_code=404, detail="Sitemap not found")
+
+
+class PublicContactRequest(BaseModel):
+    name: str
+    email: str
+    phone: str
+    company: str = ""
+    call_volume: str = ""
+    message: str = ""
+
+
+@app.post("/api/public/contact")
+async def submit_public_contact(payload: PublicContactRequest):
+    name = (payload.name or "").strip()[:120]
+    email = (payload.email or "").strip()[:160]
+    phone = (payload.phone or "").strip()[:40]
+    if not name or not email or not phone:
+        raise HTTPException(status_code=422, detail="Name, email, and phone are required")
+    ref_id = f"VOC-{abs(hash(f'{email}:{phone}')) % 90000 + 10000}"
+    log_path = os.path.join(BASE_DIR, "data", "demo_requests.jsonl")
+    try:
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        entry = {
+            "contact_id": ref_id,
+            "name": name,
+            "email": email,
+            "phone": phone,
+            "company": (payload.company or "").strip()[:120],
+            "call_volume": (payload.call_volume or "").strip()[:80],
+            "created_at": now_utc().isoformat(),
+        }
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception:
+        logger.warning("Failed writing demo_requests log cleanly")
+    return {"ok": True, "contact_id": ref_id}
+
+
 @app.get("/languages", response_class=HTMLResponse)
 @app.get("/solutions", response_class=HTMLResponse)
+@app.get("/use-cases", response_class=HTMLResponse)
 @app.get("/security", response_class=HTMLResponse)
 @app.get("/customers", response_class=HTMLResponse)
 @app.get("/about", response_class=HTMLResponse)
@@ -3655,6 +3715,7 @@ def _marketing_page(slug: str, sub_slug: str | None = None) -> HTMLResponse:
 @app.get("/blog", response_class=HTMLResponse)
 @app.get("/privacy", response_class=HTMLResponse)
 @app.get("/terms", response_class=HTMLResponse)
+@app.get("/thank-you", response_class=HTMLResponse)
 async def get_marketing_page(request: Request):
     marketing_slug = request.url.path.strip("/")
     for candidate in (f"{marketing_slug}.html", f"{marketing_slug}/index.html"):
@@ -3666,6 +3727,8 @@ async def get_marketing_page(request: Request):
 
 @app.get("/languages/{sub_slug}", response_class=HTMLResponse)
 async def get_language_page(sub_slug: str):
+    if sub_slug == "explore":
+        return RedirectResponse(url="/languages", status_code=308)
     served = _serve_spa_html(f"languages/{sub_slug}.html")
     if served is not None:
         return served
@@ -3678,6 +3741,34 @@ async def get_solution_page(sub_slug: str):
     if served is not None:
         return served
     return _marketing_page("solutions", sub_slug)
+
+
+@app.get("/use-cases/{sub_slug}", response_class=HTMLResponse)
+async def get_use_case_page(sub_slug: str):
+    served = _serve_spa_html(f"use-cases/{sub_slug}.html")
+    if served is not None:
+        return served
+    raise HTTPException(status_code=404, detail="Use case not found")
+
+
+@app.get("/blog/{post_slug}", response_class=HTMLResponse)
+async def get_blog_post_page(post_slug: str):
+    served = _serve_spa_html(f"blog/{post_slug}.html")
+    if served is not None:
+        return served
+    raise HTTPException(status_code=404, detail="Article not found")
+
+
+@app.exception_handler(StarletteHTTPException)
+async def custom_http_exception_handler(request: Request, exc: StarletteHTTPException):
+    if exc.status_code == 404 and not request.url.path.startswith("/api/"):
+        accept = request.headers.get("accept", "")
+        if "application/json" not in accept or "text/html" in accept:
+            page_404 = os.path.join(FRONTEND_DIR, "404.html")
+            if os.path.isfile(page_404):
+                with open(page_404, "r", encoding="utf-8") as fh:
+                    return HTMLResponse(content=fh.read(), status_code=404)
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
 @app.get("/admin", response_class=HTMLResponse)

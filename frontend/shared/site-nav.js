@@ -1,6 +1,34 @@
 (function () {
   "use strict";
 
+  function trackEvent(name, params) {
+    if (typeof window.gtag === "function") {
+      window.gtag("event", name, params || {});
+    }
+  }
+
+  window.voicelyTrackDemoSubmit = function (meta) {
+    trackEvent("generate_lead", {
+      event_category: "demo_request",
+      use_case: (meta && meta.call_volume) || "general",
+      page_location: window.location.href
+    });
+  };
+
+  // Track any "Book Demo" / "Book a free demo" / /contact CTA clicks across the site
+  document.addEventListener("click", function (e) {
+    var target = e.target && e.target.closest ? e.target.closest("a, button") : null;
+    if (!target) return;
+    var href = (target.getAttribute("href") || "").trim();
+    var text = (target.textContent || "").trim().toLowerCase();
+    if (href === "/contact" || text.indexOf("book demo") !== -1 || text.indexOf("book a free demo") !== -1) {
+      trackEvent("book_demo_click", {
+        link_text: (target.textContent || "").trim().slice(0, 64),
+        source_path: window.location.pathname
+      });
+    }
+  });
+
   var header = document.querySelector("header");
   var nav = header && header.querySelector('nav[aria-label="Primary"]');
   if (!header || !nav) return;
@@ -8,23 +36,23 @@
   var MENUS = {
     "Product": [
       { label: "Platform Overview", desc: "Control tower, call orchestration & native tools", href: "/platform" },
+      { label: "Use Cases Overview", desc: "EMI reminders, COD confirmation, leads & booking", href: "/use-cases" },
       { label: "Multilingual Voices", desc: "10+ Indic languages with natural code-switching", href: "/languages" },
       { label: "Security & Isolation", desc: "Tenant org_id isolation, RLS & signed media", href: "/security" },
-      { label: "Voicely Lab", desc: "Low-latency speech, VAD & RAG research", href: "/lab" },
-      { label: "Live WebRTC Demo", desc: "Try an interactive browser voice call", href: "/demo" }
+      { label: "Live WebRTC Sandbox", desc: "Try an interactive browser voice call", href: "/demo" }
     ],
     "Industry Intelligence": [
       { label: "All Solutions", desc: "Pre-built industry voice playbooks", href: "/solutions" },
-      { label: "E-commerce & D2C", desc: "COD confirmation & RTO reduction", href: "/solutions/ecommerce" },
-      { label: "BFSI & Lending", desc: "KYC follow-ups & compliant EMI reminders", href: "/solutions/bfsi-lending" },
-      { label: "Healthcare", desc: "24/7 appointment booking & confirmations", href: "/solutions/healthcare" },
-      { label: "Insurance", desc: "Policy renewals & claims updates", href: "/solutions/insurance" },
-      { label: "Customer Workflows", desc: "Real high-volume calling use cases", href: "/customers" }
+      { label: "EMI Reminder Calls", desc: "Polite pre-due and overdue reminders", href: "/use-cases/emi-reminders" },
+      { label: "COD Order Confirmation", desc: "Verify buyer intent & address before dispatch", href: "/use-cases/cod-confirmation" },
+      { label: "Lead Follow-Up", desc: "Qualify inbound inquiries & book visits", href: "/use-cases/lead-followup" },
+      { label: "Appointment Booking", desc: "Schedule and reschedule visits 24x7", href: "/use-cases/appointment-booking" },
+      { label: "Real Estate · BFSI · D2C · Health", desc: "Browse all supported verticals", href: "/solutions/real-estate" }
     ],
     "Company": [
-      { label: "About Voicely", desc: "Voice intelligence built for Indian businesses", href: "/about" },
-      { label: "Customers", desc: "Industry outcomes & workflows", href: "/customers" },
-      { label: "Blog", desc: "Architecture & compliance notes", href: "/blog" },
+      { label: "About Voicely", desc: "Voice AI for Indian businesses from ₹3.99/min", href: "/about" },
+      { label: "Workflow Blueprints", desc: "How teams structure voice workflows", href: "/customers" },
+      { label: "Blog", desc: "Compliance, COD verification & Hinglish guides", href: "/blog" },
       { label: "Careers", desc: "Engineering & voice AI openings", href: "/careers" },
       { label: "Book a Demo", desc: "20-minute live call on your number", href: "/contact" },
       { label: "Privacy Policy", desc: "Phone number & recording data safeguards", href: "/privacy" },
@@ -36,12 +64,12 @@
     "Solutions": "/solutions",
     "Pricing": "/pricing",
     "Product": "/platform",
+    "Use Cases": "/use-cases",
     "Languages": "/languages",
     "Industry Intelligence": "/solutions",
     "Company": "/about"
   };
 
-  // Inject minimal styling for clean floating dropdown + mobile drawer inside static pages
   if (!document.getElementById("voicely-nav-enhancer-styles")) {
     var style = document.createElement("style");
     style.id = "voicely-nav-enhancer-styles";
@@ -150,7 +178,6 @@
     if (chev) chev.classList.add("rotate-180");
   }
 
-  // Wire desktop pill buttons inside primary nav
   var buttons = nav.querySelectorAll("button[type='button']");
   buttons.forEach(function (btn) {
     var aria = (btn.getAttribute("aria-label") || "").trim();
@@ -169,24 +196,27 @@
         drawer.className = "voicely-mobile-drawer";
 
         var groups = [
-          ["Product", [
+          ["Platform & Use Cases", [
             ["Platform", "/platform"],
+            ["All Use Cases", "/use-cases"],
+            ["EMI Reminders", "/use-cases/emi-reminders"],
+            ["COD Confirmation", "/use-cases/cod-confirmation"],
+            ["Lead Follow-up", "/use-cases/lead-followup"],
+            ["Appointments", "/use-cases/appointment-booking"],
             ["Languages", "/languages"],
-            ["Security", "/security"],
-            ["Voicely Lab", "/lab"],
-            ["Pricing", "/pricing"],
-            ["Live Demo", "/demo"]
+            ["Pricing", "/pricing"]
           ]],
-          ["Solutions", [
+          ["Industries", [
             ["All Solutions", "/solutions"],
+            ["Real Estate", "/solutions/real-estate"],
             ["E-commerce", "/solutions/ecommerce"],
             ["BFSI & Lending", "/solutions/bfsi-lending"],
             ["Healthcare", "/solutions/healthcare"],
-            ["Insurance", "/solutions/insurance"],
-            ["Customers", "/customers"]
+            ["Insurance", "/solutions/insurance"]
           ]],
           ["Company & Legal", [
             ["About", "/about"],
+            ["Security", "/security"],
             ["Blog", "/blog"],
             ["Careers", "/careers"],
             ["Contact", "/contact"],
@@ -254,7 +284,6 @@
     });
   });
 
-  // Also ensure active chevron matches current page only when closed (reset static rotated chevron on /platform)
   var platformChev = nav.querySelector("button svg.rotate-180");
   if (platformChev) platformChev.classList.remove("rotate-180");
 
