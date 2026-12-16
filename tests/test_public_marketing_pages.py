@@ -71,3 +71,14 @@ def test_vercel_json_rewrites_cover_public_pages():
         "/lab",
     ):
         assert expected in sources, f"Missing Vercel rewrite for {expected}"
+
+
+def test_shared_banner_nav_script_served_and_wired(anon_client):
+    js = anon_client.get("/shared/site-nav.js")
+    assert js.status_code == 200
+    assert "Industry Intelligence" in js.text
+    for route in ("/", "/platform", "/pricing", "/contact", "/privacy", "/terms"):
+        page = anon_client.get(route)
+        assert page.status_code == 200
+        assert "/shared/site-nav.js" in page.text
+

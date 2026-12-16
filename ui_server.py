@@ -56,7 +56,7 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 if os.path.isdir(FRONTEND_DIR):
     app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
-    for _d in ("brand", "lab", "audio"):
+    for _d in ("brand", "lab", "audio", "shared"):
         _sub = os.path.join(FRONTEND_DIR, _d)
         if os.path.isdir(_sub):
             app.mount(f"/{_d}", StaticFiles(directory=_sub, html=(_d == "lab")), name=f"voicely_{_d}")
@@ -147,7 +147,7 @@ def _is_public_path(path: str) -> bool:
         return True
     if path.startswith("/api/webhooks/"):
         return True
-    if path.startswith(("/static/", "/_next/", "/brand/", "/lab/", "/audio/", "/solutions/", "/languages/")):
+    if path.startswith(("/static/", "/_next/", "/brand/", "/lab/", "/audio/", "/shared/", "/solutions/", "/languages/")):
         return True
     if path.startswith("/api/local/"):
         try:
