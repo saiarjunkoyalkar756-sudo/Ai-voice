@@ -4,14 +4,25 @@
   "cleanUrls": true,
   "redirects": [
     {
-      "source": "/:path*",
+      "source": "/",
       "has": [
         {
           "type": "host",
           "value": "www.voicelyai.in"
         }
       ],
-      "destination": "https://voicelyai.in/:path*",
+      "destination": "https://voicelyai.in/",
+      "permanent": true
+    },
+    {
+      "source": "/:path+",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.voicelyai.in"
+        }
+      ],
+      "destination": "https://voicelyai.in/:path+",
       "permanent": true
     },
     {
