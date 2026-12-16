@@ -57,10 +57,10 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 if os.path.isdir(FRONTEND_DIR):
     app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
-    for _d in ("brand", "lab", "audio", "shared"):
+    for _d in ("brand", "lab", "audio", "shared", "assets", "styles", "scripts", "data", "subpages"):
         _sub = os.path.join(FRONTEND_DIR, _d)
         if os.path.isdir(_sub):
-            app.mount(f"/{_d}", StaticFiles(directory=_sub, html=(_d == "lab")), name=f"voicely_{_d}")
+            app.mount(f"/{_d}", StaticFiles(directory=_sub, html=(_d in ("lab", "subpages"))), name=f"voicely_{_d}")
     _next_static = os.path.join(FRONTEND_DIR, "_next", "static")
     if os.path.isdir(_next_static):
         app.mount("/_next/static", StaticFiles(directory=_next_static), name="voicely_next_static")
@@ -117,6 +117,11 @@ _PUBLIC_PATHS = {
     "/ready",
     "/pricing",
     "/platform",
+    "/features",
+    "/integrations",
+    "/compare",
+    "/changelog",
+    "/download",
     "/contact",
     "/privacy",
     "/terms",
@@ -153,7 +158,7 @@ def _is_public_path(path: str) -> bool:
         return True
     if path.startswith("/api/webhooks/"):
         return True
-    if path.startswith(("/static/", "/_next/", "/brand/", "/lab/", "/audio/", "/shared/", "/solutions/", "/languages/", "/use-cases/", "/blog/")):
+    if path.startswith(("/static/", "/_next/", "/brand/", "/lab/", "/audio/", "/shared/", "/assets/", "/styles/", "/scripts/", "/data/", "/subpages/", "/solutions/", "/languages/", "/use-cases/", "/blog/")):
         return True
     if path.startswith("/api/local/"):
         try:
@@ -3594,9 +3599,10 @@ async def serve_next_image(url: str = Query(...)):
 
 @app.get("/pricing", response_class=HTMLResponse)
 async def get_pricing_page():
-    served = _serve_spa_html("pricing.html")
-    if served is not None:
-        return served
+    for candidate in ("subpages/pricing.html", "pricing.html"):
+        served = _serve_spa_html(candidate)
+        if served is not None:
+            return served
     return RedirectResponse(url="/", status_code=302)
 
 
@@ -3610,7 +3616,21 @@ async def get_platform_page():
 
 @app.get("/contact", response_class=HTMLResponse)
 async def get_contact_page():
-    served = _serve_spa_html("contact.html")
+    for candidate in ("subpages/contact.html", "contact.html"):
+        served = _serve_spa_html(candidate)
+        if served is not None:
+            return served
+    return RedirectResponse(url="/", status_code=302)
+
+
+@app.get("/features", response_class=HTMLResponse)
+@app.get("/integrations", response_class=HTMLResponse)
+@app.get("/compare", response_class=HTMLResponse)
+@app.get("/changelog", response_class=HTMLResponse)
+@app.get("/download", response_class=HTMLResponse)
+async def get_framer_feature_page(request: Request):
+    slug = request.url.path.strip("/")
+    served = _serve_spa_html(f"subpages/{slug}.html")
     if served is not None:
         return served
     return RedirectResponse(url="/", status_code=302)
@@ -3718,7 +3738,10 @@ async def submit_public_contact(payload: PublicContactRequest):
 @app.get("/thank-you", response_class=HTMLResponse)
 async def get_marketing_page(request: Request):
     marketing_slug = request.url.path.strip("/")
-    for candidate in (f"{marketing_slug}.html", f"{marketing_slug}/index.html"):
+    candidates = [f"{marketing_slug}.html", f"{marketing_slug}/index.html"]
+    if marketing_slug in ("solutions", "security", "customers", "about", "blog"):
+        candidates.insert(0, f"subpages/{marketing_slug}.html")
+    for candidate in candidates:
         served = _serve_spa_html(candidate)
         if served is not None:
             return served
@@ -3737,9 +3760,10 @@ async def get_language_page(sub_slug: str):
 
 @app.get("/solutions/{sub_slug}", response_class=HTMLResponse)
 async def get_solution_page(sub_slug: str):
-    served = _serve_spa_html(f"solutions/{sub_slug}.html")
-    if served is not None:
-        return served
+    for candidate in (f"subpages/solutions_{sub_slug}.html", f"solutions/{sub_slug}.html"):
+        served = _serve_spa_html(candidate)
+        if served is not None:
+            return served
     return _marketing_page("solutions", sub_slug)
 
 
@@ -3753,9 +3777,10 @@ async def get_use_case_page(sub_slug: str):
 
 @app.get("/blog/{post_slug}", response_class=HTMLResponse)
 async def get_blog_post_page(post_slug: str):
-    served = _serve_spa_html(f"blog/{post_slug}.html")
-    if served is not None:
-        return served
+    for candidate in (f"subpages/blog_{post_slug}.html", f"blog/{post_slug}.html"):
+        served = _serve_spa_html(candidate)
+        if served is not None:
+            return served
     raise HTTPException(status_code=404, detail="Article not found")
 
 

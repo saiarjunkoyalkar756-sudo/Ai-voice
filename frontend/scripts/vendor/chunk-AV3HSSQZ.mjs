@@ -1,0 +1,20 @@
+import { a as i } from "./chunk-SWYZG2NI.mjs";
+import { e as u } from "./chunk-WLHSDIGQ.mjs";
+var l = /[\s?#[\]@!$&'*+,;:="<>%{}|\\^`/]+/gu;
+function s(t) {
+  let e = 0,
+    n = t.length;
+  for (; e < n && t[e] === "-";) e++;
+  for (; n > e && t[n - 1] === "-";) n--;
+  return t.slice(e, n);
+}
+function o(t) {
+  return s(t.trim().toLowerCase().replace(l, "-"));
+}
+var r = u(i(), 1);
+function f(t) {
+  let e = (0, r.useRef)(null);
+  return (e.current === null && (e.current = t()), e.current);
+}
+export { s as a, o as b, f as c };
+//# sourceMappingURL=https://app.framerstatic.com/chunk-AV3HSSQZ.mjs.map

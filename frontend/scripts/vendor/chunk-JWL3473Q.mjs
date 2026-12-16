@@ -1,0 +1,39 @@
+import { za as p } from "./chunk-JQOJKGOC.mjs";
+import { Qk as a } from "./chunk-E57GDMVZ.mjs";
+import { fn as u } from "./chunk-URVEOWDR.mjs";
+import { f as s, o as f } from "./chunk-XNBMGWO2.mjs";
+import { j as d } from "./chunk-G2VRQIW6.mjs";
+function C(e, r, n) {
+  if (!d.isOn("sanitizeCodeComponentControlValues") || a(n)) return r;
+  let t = u(e);
+  return p(r, t, e.defaultProps);
+}
+function S(e, r) {
+  let n = "Unknown error";
+  (r !== void 0 && (n = r instanceof Error ? r.message : "" + r),
+    e && "error" in e && (n = e.error));
+  let t = l(e),
+    o = /^Unable to resolve specifier '(?<specifier>[^']*)'/u.exec(n);
+  return (
+    o?.groups?.specifier &&
+      ((n = `Unable to resolve '${o.groups.specifier}'
+You may need to reload your project`),
+      (t = void 0)),
+    { message: n, title: t }
+  );
+}
+var i = "Error";
+function l(e) {
+  if (!e) return i;
+  let { identifier: r, file: n, name: t } = e,
+    o = f(r);
+  return m(o, n, t);
+}
+function m(e, r, n) {
+  return s(e) ? (e.type === "codeFile" ? `Error in ${c(r)}` : n ? `Error in ${n}` : i) : i;
+}
+function c(e) {
+  return e.startsWith("./") ? e.replace("./", "") : e;
+}
+export { S as a, C as b };
+//# sourceMappingURL=https://app.framerstatic.com/chunk-JWL3473Q.mjs.map

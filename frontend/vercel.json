@@ -78,7 +78,27 @@
     },
     {
       "source": "/pricing",
-      "destination": "/pricing.html"
+      "destination": "/subpages/pricing"
+    },
+    {
+      "source": "/features",
+      "destination": "/subpages/features"
+    },
+    {
+      "source": "/integrations",
+      "destination": "/subpages/integrations"
+    },
+    {
+      "source": "/compare",
+      "destination": "/subpages/compare"
+    },
+    {
+      "source": "/changelog",
+      "destination": "/subpages/changelog"
+    },
+    {
+      "source": "/download",
+      "destination": "/subpages/download"
     },
     {
       "source": "/platform",
@@ -86,7 +106,7 @@
     },
     {
       "source": "/contact",
-      "destination": "/contact.html"
+      "destination": "/subpages/contact"
     },
     {
       "source": "/demo",
@@ -102,11 +122,11 @@
     },
     {
       "source": "/security",
-      "destination": "/security.html"
+      "destination": "/subpages/security"
     },
     {
       "source": "/about",
-      "destination": "/about.html"
+      "destination": "/subpages/about"
     },
     {
       "source": "/careers",
@@ -114,15 +134,15 @@
     },
     {
       "source": "/blog",
-      "destination": "/blog.html"
+      "destination": "/subpages/blog"
     },
     {
       "source": "/customers",
-      "destination": "/customers.html"
+      "destination": "/subpages/customers"
     },
     {
       "source": "/solutions",
-      "destination": "/solutions/index.html"
+      "destination": "/subpages/solutions"
     },
     {
       "source": "/languages",
@@ -131,6 +151,14 @@
     {
       "source": "/use-cases",
       "destination": "/use-cases/index.html"
+    },
+    {
+      "source": "/solutions/:slug(sales|recruiting|founders|customer-success|managers|product-teams)",
+      "destination": "/subpages/solutions_:slug"
+    },
+    {
+      "source": "/blog/:slug(a-short-guide-to-consent-rules-for-recorded-calls|five-note-templates-that-sales-teams-keep-using|how-to-tell-people-a-call-is-being-recorded|in-person-meetings-are-back-your-notes-should-be-too|what-an-ai-agent-can-do-with-your-meeting-memory|why-we-never-send-a-bot)",
+      "destination": "/subpages/blog_:slug"
     },
     {
       "source": "/thank-you",

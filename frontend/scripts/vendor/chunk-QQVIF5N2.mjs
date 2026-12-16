@@ -1,0 +1,17 @@
+import { a as o } from "./chunk-5QLYESGQ.mjs";
+var n = "p1oxlfbn",
+  c = "s1xpzgm5",
+  l = "p1chribc",
+  p = "w18hzogu",
+  s = "w1ar1ui";
+var r = 10,
+  e = 5,
+  g = `calc(${r}px + ${o.css.contentTitleIndentation} + ${e}px)`,
+  u = "t3p7r61",
+  b = "w1ih3ztb",
+  w = "tkaasce",
+  k = "w1vx93q9",
+  q = "aof63pb",
+  z = "o1oauour";
+export { n as a, c as b, l as c, p as d, s as e, u as f, b as g, w as h, k as i, q as j, z as k };
+//# sourceMappingURL=https://app.framerstatic.com/chunk-QQVIF5N2.mjs.map

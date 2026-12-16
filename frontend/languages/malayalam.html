@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en-IN" class="h-full antialiased">
+<html lang="en-IN">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -21,55 +21,44 @@
 <meta name="twitter:image" content="https://voicelyai.in/brand/og-voicely-1200x630.png"/>
 <link rel="shortcut icon" href="/favicon.png"/>
 <link rel="icon" href="/favicon.png" type="image/png"/>
-<link rel="stylesheet" href="/_next/static/chunks/0y2wyt2nxz519.css"/>
-<link rel="stylesheet" href="/_next/static/chunks/3w52cp50j67ue.css"/>
-<style>
-  .voicely-doc-section { border: 1px solid rgba(15, 23, 42, 0.08); background: #ffffff; border-radius: 1.25rem; padding: 1.75rem; }
-  .voicely-doc-section h2 { font-size: 1.22rem; font-weight: 700; color: #0f172a; margin-bottom: 0.65rem; letter-spacing: -0.015em; }
-  .voicely-doc-section p, .voicely-doc-section li { color: #475569; font-size: 0.96rem; line-height: 1.7; }
-  .voicely-doc-section ul, .voicely-doc-section ol { padding-left: 1.25rem; display: flex; flex-direction: column; gap: 0.45rem; margin-top: 0.5rem; }
-  .voicely-doc-section ul { list-style: disc; }
-  .voicely-doc-section ol { list-style: decimal; }
-  .voicely-chip { display: inline-flex; align-items: center; padding: 0.35rem 0.75rem; border-radius: 9999px; font-size: 0.8rem; font-weight: 600; background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; text-decoration: none; }
-  .voicely-chip:hover { background: #dcfce7; }
-</style>
+<link rel="stylesheet" href="/shared/voicely-theme.css"/>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://voicelyai.in/"}, {"@type": "ListItem", "position": 2, "name": "Languages", "item": "https://voicelyai.in/languages"}, {"@type": "ListItem", "position": 3, "name": "Malayalam (മലയാളം)", "item": "https://voicelyai.in/languages/malayalam"}]}</script>
+
 </head>
-<body class="min-h-full flex flex-col bg-background text-foreground">
-<header class="fixed inset-x-0 top-0 z-50 flex flex-col items-center px-3 pt-3 sm:px-4 sm:pt-4">
-<nav aria-label="Primary" class="nav-shell relative z-[60] flex items-center gap-3 rounded-full px-3 py-2 sm:gap-4 sm:px-3.5 sm:py-2.5" style="opacity:1;transform:none">
-  <div class="flex shrink-0 items-center self-center">
-    <a class="inline-flex shrink-0 items-center self-center leading-none" aria-label="Voicely home" href="/">
-      <span class="inline-flex items-center justify-center leading-none" style="height:32px;width:108px">
-        <img alt="Voicely" width="108" height="32" decoding="async" class="object-contain object-left" style="height:32px;width:108px;max-height:32px" src="/brand/logo-nav.png"/>
-      </span>
+<body>
+<header class="v-header">
+  <div class="v-header-inner">
+    <a class="v-logo-badge" href="/" aria-label="Voicely home">
+      <span class="v-logo-mark">V</span>
+      <span>Voicely</span>
     </a>
+    <nav class="v-nav-pill" aria-label="Primary"><button type="button" class="v-nav-btn">Product<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m4.5 6.5 4.5 4.5 4.5-4.5"/></svg></button><button type="button" class="v-nav-btn">Use Cases<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m4.5 6.5 4.5 4.5 4.5-4.5"/></svg></button><a href="/solutions" class="v-nav-btn">Solutions</a><a href="/languages" class="v-nav-btn is-active">Languages</a><a href="/pricing" class="v-nav-btn">Pricing</a><button type="button" class="v-nav-btn">Company<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m4.5 6.5 4.5 4.5 4.5-4.5"/></svg></button></nav>
+    <div class="v-header-actions">
+      <a class="v-btn-ghost" href="/login">Sign In</a>
+      <a class="v-btn-primary" href="/contact">Book Demo →</a>
+    </div>
+    <button type="button" class="v-hamburger" aria-label="Open menu" aria-expanded="false">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
   </div>
-  <div class="relative hidden min-w-0 flex-1 justify-center lg:flex">
-    <div class="relative z-10 flex items-center gap-1.5 sm:gap-2"><a href="/platform" class="relative isolate overflow-hidden rounded-full px-3.5 py-2 outline-none transition-[color,background,box-shadow,transform] duration-300 hover:scale-[1.02] active:scale-[0.98]" style="background:linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.08) 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.12), 0 0 0 1px rgba(255,255,255,0.06);color:rgba(255,255,255,0.78)"><span class="relative z-10 flex items-center gap-2 font-medium tracking-tight text-[14px]">Product</span></a><a href="/use-cases" class="relative isolate overflow-hidden rounded-full px-3.5 py-2 outline-none transition-[color,background,box-shadow,transform] duration-300 hover:scale-[1.02] active:scale-[0.98]" style="background:linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.08) 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.12), 0 0 0 1px rgba(255,255,255,0.06);color:rgba(255,255,255,0.78)"><span class="relative z-10 flex items-center gap-2 font-medium tracking-tight text-[14px]">Use Cases</span></a><a href="/solutions" class="relative isolate overflow-hidden rounded-full px-3.5 py-2 outline-none transition-[color,background,box-shadow,transform] duration-300 hover:scale-[1.02] active:scale-[0.98]" style="background:linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.08) 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.12), 0 0 0 1px rgba(255,255,255,0.06);color:rgba(255,255,255,0.78)"><span class="relative z-10 flex items-center gap-2 font-medium tracking-tight text-[14px]">Solutions</span></a><a href="/languages" class="relative isolate overflow-hidden rounded-full px-3.5 py-2 outline-none transition-[color,background,box-shadow,transform] duration-300 hover:scale-[1.02] active:scale-[0.98]" style="background:linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(236,253,245,0.94) 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,1), 0 0 0 1px rgba(34,197,94,0.28), 0 6px 20px -8px rgba(34,197,94,0.45), 0 2px 6px -2px rgba(0,0,0,0.2);color:#14532d"><span aria-hidden="true" class="pointer-events-none absolute inset-x-2 bottom-0 h-[2px] rounded-full" style="background:linear-gradient(90deg, transparent 5%, #4ade80 30%, #22c55e 50%, #4ade80 70%, transparent 95%);box-shadow:0 0 8px rgba(34,197,94,0.95), 0 0 16px rgba(34,197,94,0.55), 0 4px 14px rgba(34,197,94,0.35)"></span><span class="relative z-10 flex items-center gap-2 font-medium tracking-tight text-[14px]">Languages</span></a><a href="/pricing" class="relative isolate overflow-hidden rounded-full px-3.5 py-2 outline-none transition-[color,background,box-shadow,transform] duration-300 hover:scale-[1.02] active:scale-[0.98]" style="background:linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.08) 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.12), 0 0 0 1px rgba(255,255,255,0.06);color:rgba(255,255,255,0.78)"><span class="relative z-10 flex items-center gap-2 font-medium tracking-tight text-[14px]">Pricing</span></a></div>
-  </div>
-  <div class="ml-auto hidden shrink-0 items-center md:flex">
-    <a class="mr-2 inline-flex h-9 items-center justify-center whitespace-nowrap rounded-full px-4 text-[14px] font-semibold text-white/90 hover:text-white bg-white/10 hover:bg-white/15 transition-all" href="/login">Sign In</a>
-    <a class="brand-pill inline-flex h-9 items-center justify-center whitespace-nowrap rounded-full px-5 text-[14px] font-semibold text-white shadow-[0_4px_18px_-4px_rgba(34,197,94,0.55)]" href="/contact">Book Demo</a>
-  </div>
-  <button type="button" class="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 lg:hidden" aria-label="Open menu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"></path></svg></button>
-</nav>
 </header>
-<main class="flex-1 pt-28 pb-20">
-  <section class="mx-auto max-w-5xl px-6 pt-8 pb-8">
-    <nav aria-label="Breadcrumb" class="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted"><a href="/" class="hover:text-foreground transition-colors">Home</a><span aria-hidden="true" class="text-slate-400">/</span><a href="/languages" class="hover:text-foreground transition-colors">Languages</a><span aria-hidden="true" class="text-slate-400">/</span><span class="text-foreground font-medium">Malayalam (മലയാളം)</span></nav>
-    <p class="text-xs font-semibold uppercase tracking-[0.18em] text-brand-700">Languages · Malayalam (മലയാളം) · From ₹3.99/min</p>
-    <h1 class="mt-3 text-3xl font-bold tracking-tight text-foreground sm:text-5xl">Calm, courteous Malayalam voice workflows for Kerala &amp; NRI families</h1>
-    <p class="mt-4 max-w-3xl text-base leading-relaxed text-muted sm:text-lg">Automate Malayalam healthcare reminders, appointment rescheduling, and service follow-ups from ₹3.99/min.</p>
-  </section>
-  <section class="mx-auto max-w-5xl px-6">
-    <div class="grid gap-6 md:grid-cols-2">
-  <div class="voicely-doc-section">
+<main><section class="v-hero">
+  <div class="v-container">
+    <nav class="v-breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a><span>/</span><a href="/languages">Languages</a><span>/</span><span>Malayalam (മലയാളം)</span></nav>
+    <span class="v-eyebrow">Languages · Malayalam (മലയാളം) · From ₹3.99/min</span>
+    <h1 class="v-hero-title">Calm, courteous Malayalam voice workflows for Kerala &amp; NRI families</h1>
+    <p class="v-hero-sub">Automate Malayalam healthcare reminders, appointment rescheduling, and service follow-ups from ₹3.99/min.</p>
+  </div>
+</section>
+<section class="v-section">
+  <div class="v-container">
+    <div class="v-grid-2">
+  <div class="v-card">
     <h2>Regional Dialect &amp; Code-Switching Approach</h2>
     <p>Ideal for hospital OPD coordination, diagnostic labs, and real-estate inquiries across Kochi, Thiruvananthapuram, and Kozhikode.</p>
-    <p class="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-foreground border border-slate-200">“നമസ്കാരം, നാളത്തെ നിങ്ങളുടെ ക്ലിനിക്ക് അപ്പോയിന്റ്മെന്റ് സ്ഥിരീകരിക്കാനാണ് വിളിക്കുന്നത്. സമയം സൗകര്യപ്രദമാണോ?”</p>
+    <p style="margin:14px 0 0;padding:14px 16px;border-radius:12px;background:var(--bg-soft);border-left:3px solid var(--blue);font-size:0.95rem;color:var(--ink);">“നമസ്കാരം, നാളത്തെ നിങ്ങളുടെ ക്ലിനിക്ക് അപ്പോയിന്റ്മെന്റ് സ്ഥിരീകരിക്കാനാണ് വിളിക്കുന്നത്. സമയം സൗകര്യപ്രദമാണോ?”</p>
   </div>
-  <div class="voicely-doc-section">
+  <div class="v-card">
     <h2>Workspace Configuration &amp; Cost</h2>
     <ul>
       <li>Configure language, greeting, personality, and fallback voice directly per AI employee.</li>
@@ -78,10 +67,72 @@
       <li>Transparent billing starting from ₹3.99 per live minute.</li>
     </ul>
   </div>
-</div><div class="voicely-doc-section mt-6"><h2>Recommended Workflows &amp; Nearby Languages</h2><div class="mt-3 flex flex-wrap gap-2"><a href="/solutions/healthcare" class="voicely-chip">Healthcare Solution →</a><a href="/use-cases/appointment-booking" class="voicely-chip">Appointment Booking →</a><a href="/languages/tamil" class="voicely-chip">Tamil Voice AI →</a><a href="/languages/kannada" class="voicely-chip">Kannada Voice AI →</a></div></div>
-  </section>
-</main>
-<footer class="relative border-t border-line bg-white"><div class="border-b border-line"><div class="mx-auto flex max-w-6xl flex-col items-start justify-between gap-5 px-6 py-10 sm:flex-row sm:items-center"><div><h3 class="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">Ready for calls that sound human?</h3><p class="mt-1 text-sm text-muted">See Voicely on a real conversation — free, no commitment.</p></div><a class="brand-pill shrink-0 rounded-xl px-6 py-3 text-sm font-semibold text-white shadow-[0_4px_24px_-6px_rgba(34,197,94,0.45)] transition-transform hover:scale-[1.03] active:scale-[0.98]" href="/contact">Book a free demo</a></div></div><div class="mx-auto max-w-6xl px-6 py-14"><div class="grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.5fr_1fr_1fr_1fr_1fr]"><div class="flex flex-col gap-3.5 sm:col-span-2 lg:col-span-1"><a class="inline-flex shrink-0 self-start leading-none" aria-label="Voicely AI home" href="/"><img alt="Voicely AI" loading="lazy" width="162" height="36" decoding="async" data-nimg="1" class="h-9 w-auto object-contain object-left" style="color:transparent" srcSet="/brand/logo-speak-systems-720.png 1x, /brand/logo-speak-systems-720.png 2x" src="/brand/logo-speak-systems-720.png"/></a><p class="max-w-xs text-sm leading-relaxed text-muted">AI phone agents that sound human — in 10 Indian languages, tuned to your business.</p><div class="flex max-w-sm flex-col gap-1"><p class="text-sm font-medium text-foreground">Voicely AI Pvt. Ltd.</p><p class="text-[12px] leading-relaxed text-zinc-500">Bengaluru · Mumbai · Hyderabad · Visakhapatnam · Bhubaneswar</p><a href="mailto:hello@voicelyai.in" class="text-[12px] text-zinc-500 transition-colors hover:text-brand-600">hello@voicelyai.in</a></div></div><div><h4 class="mb-3 text-sm font-semibold text-foreground">Product</h4><ul class="flex flex-col gap-2.5"><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/platform">Platform</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/pricing">Pricing</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/languages">Languages</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/security">Security</a></li></ul></div><div><h4 class="mb-3 text-sm font-semibold text-foreground">Solutions</h4><ul class="flex flex-col gap-2.5"><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/solutions/ecommerce">E-commerce</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/solutions/bfsi-lending">Lending &amp; Collections</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/solutions/insurance">Insurance</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/solutions/healthcare">Healthcare</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/solutions">Industry Intelligence</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/customers">Customer stories</a></li></ul></div><div><h4 class="mb-3 text-sm font-semibold text-foreground">Company</h4><ul class="flex flex-col gap-2.5"><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/about">About</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/careers">Careers</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/blog">Blog</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/contact">Contact</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/use-cases">Use Cases</a></li></ul></div><div><h4 class="mb-3 text-sm font-semibold text-foreground">Legal</h4><ul class="flex flex-col gap-2.5"><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/privacy">Privacy</a></li><li><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/terms">Terms</a></li></ul></div></div><div class="mt-12 border-t border-line pt-8"><p class="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-2">Languages</p><div class="flex flex-wrap gap-x-4 gap-y-2"><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/languages/hindi"><span class="font-indic" dir="ltr">हिन्दी</span></a><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/languages/hinglish"><span class="font-indic" dir="ltr">Hinglish</span></a><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/languages/marathi"><span class="font-indic" dir="ltr">मराठी</span></a><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/languages/telugu"><span class="font-indic" dir="ltr">తెలుగు</span></a><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/languages/tamil"><span class="font-indic" dir="ltr">தமிழ்</span></a><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/languages/gujarati"><span class="font-indic" dir="ltr">ગુજરાતી</span></a><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/languages/kannada"><span class="font-indic" dir="ltr">ಕನ್ನಡ</span></a><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/languages/bengali"><span class="font-indic" dir="ltr">বাংলা</span></a><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/languages/malayalam"><span class="font-indic" dir="ltr">മലയാളം</span></a><a class="text-sm text-muted transition-colors hover:text-brand-600" href="/languages/punjabi"><span class="font-indic" dir="ltr">ਪੰਜਾਬੀ</span></a></div></div><div class="mt-10 flex flex-col items-center justify-between gap-3 border-t border-line pt-8 text-xs text-muted-2 sm:flex-row"><p>© <!-- -->2026<!-- --> Voicely AI Pvt. Ltd.</p><div class="flex gap-5"><a class="transition-colors hover:text-brand-600" href="/privacy">Privacy</a><a class="transition-colors hover:text-brand-600" href="/terms">Terms</a></div></div></div></footer>
+</div><div class="v-card" style="margin-top:24px;"><h2>Recommended Workflows &amp; Nearby Languages</h2><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;"><a href="/solutions/healthcare" class="v-chip">Healthcare Solution →</a><a href="/use-cases/appointment-booking" class="v-chip">Appointment Booking →</a><a href="/languages/tamil" class="v-chip">Tamil Voice AI →</a><a href="/languages/kannada" class="v-chip">Kannada Voice AI →</a></div></div>
+  </div>
+</section></main>
+<footer class="v-footer">
+  <div class="v-container">
+    <div class="v-footer-cta">
+      <div>
+        <h3 style="margin:0;font-size:1.35rem;font-weight:700;letter-spacing:-0.02em;">Hear Voicely on your own phone number</h3>
+        <p style="margin:6px 0 0;color:rgba(244,244,245,0.72);font-size:0.95rem;">20-minute live call walkthrough across Hindi, Hinglish, Telugu, or your regional language — starting from ₹3.99/min.</p>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <a class="v-btn-outline" style="background:rgba(255,255,255,0.08);border-color:rgba(255,255,255,0.2);color:#ffffff;" href="/demo">Try Browser Demo</a>
+        <a class="v-btn-primary" href="/contact">Book Demo →</a>
+      </div>
+    </div>
+    <div class="v-footer-cols">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;">
+          <span class="v-logo-mark">V</span>
+          <span>Voicely</span>
+        </div>
+        <p style="margin:10px 0 0;font-size:13.5px;color:var(--ink-muted);max-width:240px;">AI phone calling platform for Indian businesses across 10+ languages. Starting from ₹3.99/min.</p>
+        <a href="mailto:hello@voicelyai.in" style="margin-top:8px;font-weight:600;color:var(--ink);">hello@voicelyai.in</a>
+      </div>
+      <div>
+        <h4>Product</h4>
+        <a href="/platform">Platform Overview</a>
+        <a href="/use-cases">All Use Cases</a>
+        <a href="/pricing">Pricing (From ₹3.99/min)</a>
+        <a href="/languages">Languages (10+)</a>
+        <a href="/security">Security &amp; Isolation</a>
+      </div>
+      <div>
+        <h4>Use Cases &amp; Solutions</h4>
+        <a href="/use-cases/emi-reminders">EMI Reminders</a>
+        <a href="/use-cases/cod-confirmation">COD Confirmation</a>
+        <a href="/use-cases/lead-followup">Lead Follow-up</a>
+        <a href="/use-cases/appointment-booking">Appointment Booking</a>
+        <a href="/solutions/real-estate">Real Estate</a>
+        <a href="/solutions/ecommerce">E-commerce &amp; D2C</a>
+        <a href="/solutions/bfsi-lending">BFSI &amp; Lending</a>
+        <a href="/solutions/healthcare">Healthcare</a>
+        <a href="/solutions/insurance">Insurance</a>
+      </div>
+      <div>
+        <h4>Company &amp; Legal</h4>
+        <a href="/about">About Voicely</a>
+        <a href="/customers">Workflow Blueprints</a>
+        <a href="/blog">Blog</a>
+        <a href="/careers">Careers</a>
+        <a href="/contact">Book a Demo</a>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+      </div>
+    </div>
+    <div class="v-footer-bottom">
+      <span>© 2026 Voicely · voicelyai.in</span>
+      <div style="display:flex;gap:16px;">
+        <a href="/privacy" style="text-decoration:none;color:inherit;">Privacy Policy</a>
+        <a href="/terms" style="text-decoration:none;color:inherit;">Terms of Service</a>
+        <a href="/sitemap.xml" style="text-decoration:none;color:inherit;">Sitemap</a>
+      </div>
+    </div>
+  </div>
+</footer>
 <script defer src="/shared/site-nav.js"></script>
+
 </body>
 </html>
