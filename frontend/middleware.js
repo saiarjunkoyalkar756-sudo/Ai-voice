@@ -3,10 +3,11 @@ export const config = {
 };
 
 const HOST_ROOT_MAP = {
-  'app.voicelyai.in': '/login',
+  'app.voicelyai.in': '/client-crm',
   'crm.voicelyai.in': '/client-crm',
-  'admin.voicelyai.in': '/admin',
   'clients.voicelyai.in': '/client-crm',
+  'admin.voicelyai.in': '/admin',
+  'status.voicelyai.in': '/status',
 };
 
 export default function middleware(request) {

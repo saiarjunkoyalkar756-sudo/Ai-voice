@@ -61,7 +61,17 @@
           "value": "app.voicelyai.in"
         }
       ],
-      "destination": "/login.html"
+      "destination": "/client-crm/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "status.voicelyai.in"
+        }
+      ],
+      "destination": "/status/index.html"
     },
     {
       "source": "/",
@@ -116,6 +126,10 @@
     {
       "source": "/admin",
       "destination": "/admin/index.html"
+    },
+    {
+      "source": "/status",
+      "destination": "/status/index.html"
     },
     {
       "source": "/crm",

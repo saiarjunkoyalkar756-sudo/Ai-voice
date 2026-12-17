@@ -208,19 +208,31 @@ async def docs_view(file: str = ""):
         return HTMLResponse(content="<h1>Document not found</h1>", status_code=404)
 
     doc_slug = doc_path.stem
-
     content = doc_path.read_text(encoding="utf-8")
 
-    # Simple markdown to HTML (basic)
+    import html as html_lib
     import re
-    html = content.replace("<", "&lt;").replace(">", "&gt;")
-    html = re.sub(r"^# (.+)$", r"<h1>\1</h1>", html, flags=re.MULTILINE)
-    html = re.sub(r"^## (.+)$", r"<h2>\1</h2>", html, flags=re.MULTILINE)
-    html = re.sub(r"^### (.+)$", r"<h3>\1</h3>", html, flags=re.MULTILINE)
-    html = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", html)
-    html = re.sub(r"\n```(.*?)\n(.*?)\n```", r"<pre><code>\2</code></pre>", html, flags=re.DOTALL)
-    html = html.replace("\n\n", "</p><p>")
+
+    escaped = html_lib.escape(content, quote=False)
+    code_blocks: list[str] = []
+
+    def _stash_code(m: re.Match[str]) -> str:
+        code_blocks.append(f"<pre><code>{m.group(2)}</code></pre>")
+        return f"\x00CODEBLOCK{len(code_blocks) - 1}\x00"
+
+    escaped = re.sub(r"```([^\n]*)\n(.*?)\n```", _stash_code, escaped, flags=re.DOTALL)
+    escaped = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", escaped)
+    escaped = re.sub(r"^### (.+)$", r"<h3>\1</h3>", escaped, flags=re.MULTILINE)
+    escaped = re.sub(r"^## (.+)$", r"<h2>\1</h2>", escaped, flags=re.MULTILINE)
+    escaped = re.sub(r"^# (.+)$", r"<h1>\1</h1>", escaped, flags=re.MULTILINE)
+    escaped = re.sub(r"^---+$", r"<hr>", escaped, flags=re.MULTILINE)
+    escaped = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"(?:^- .+(?:\n|$))+", lambda m: "<ul>" + "".join(f"<li>{line[2:]}</li>" for line in m.group(0).strip().splitlines()) + "</ul>\n", escaped, flags=re.MULTILINE)
+
+    html = escaped.replace("\n\n", "</p><p>")
     html = f"<p>{html}</p>"
+    for idx, block in enumerate(code_blocks):
+        html = html.replace(f"\x00CODEBLOCK{idx}\x00", block)
 
     # Wrap in full page
     page = f"""<!DOCTYPE html>
@@ -228,15 +240,21 @@ async def docs_view(file: str = ""):
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{doc_slug.replace('-', ' ').title()}</title>
+    <title>{html_lib.escape(doc_slug.replace('_', ' ').replace('-', ' ').title())}</title>
     <style>
         :root {{ --bg: #0d1117; --card: #161b22; --line: #30363d; --text: #e6edf3; --gold: #d4a843; }}
         * {{ box-sizing: border-box; margin: 0; }}
         body {{ background: var(--bg); color: var(--text); font: 14px system-ui; padding: 20px; max-width: 900px; margin: 0 auto; line-height: 1.6; }}
         a {{ color: var(--gold); text-decoration: none; }}
         a:hover {{ text-decoration: underline; }}
-        pre {{ background: var(--card); padding: 12px; overflow-x: auto; border-radius: 6px; margin: 12px 0; }}
-        h1, h2, h3 {{ color: var(--gold); margin: 16px 0 8px; }}
+        pre {{ background: var(--card); padding: 12px; overflow-x: auto; border-radius: 6px; margin: 12px 0; border: 1px solid var(--line); }}
+        code {{ background: var(--card); padding: 2px 5px; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 13px; }}
+        pre code {{ background: transparent; padding: 0; }}
+        ul {{ margin: 10px 0 14px 22px; }}
+        li {{ margin: 4px 0; }}
+        hr {{ border: none; border-top: 1px solid var(--line); margin: 20px 0; }}
+        p {{ margin: 10px 0; }}
+        h1, h2, h3 {{ color: var(--gold); margin: 18px 0 8px; }}
         h1 {{ font-size: 28px; }}
         h2 {{ font-size: 20px; margin-top: 24px; }}
         h3 {{ font-size: 16px; }}
