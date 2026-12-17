@@ -57,6 +57,7 @@ class RegisterBody(BaseModel):
     password: str = Field(min_length=8, max_length=72)
     display_name: str = ""
     org_name: str | None = None
+    referral_code: str | None = None
 
     @field_validator("email")
     @classmethod
@@ -203,6 +204,13 @@ def api_register(body: RegisterBody):
             display_name=body.display_name,
             org_name=body.org_name,
         )
+        if body.referral_code:
+            try:
+                from backend.partners import partner_store
+
+                partner_store.record_referral(body.referral_code, str(org.get("id") or ""))
+            except Exception:
+                pass
         token, org_id, role = _issue_token_for_user(user, org.get("id"))
         from backend.auth import session_manager
         refresh_tok = session_manager.issue_refresh_token(user["id"], user["email"], org_id, role, bool(user.get("is_superadmin", False)))

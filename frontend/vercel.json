@@ -43,7 +43,7 @@
       "has": [
         {
           "type": "host",
-          "value": "(app|crm|admin|clients)\\.voicelyai\\.in"
+          "value": "(app|crm|admin|clients|billing|support|partners)\\.voicelyai\\.in"
         }
       ],
       "headers": [
@@ -98,6 +98,36 @@
       "has": [
         {
           "type": "host",
+          "value": "billing.voicelyai.in"
+        }
+      ],
+      "destination": "/client-crm/index.html?tab=billing"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "support.voicelyai.in"
+        }
+      ],
+      "destination": "/support/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "partners.voicelyai.in"
+        }
+      ],
+      "destination": "/partners/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
           "value": "clients.voicelyai.in"
         }
       ],
@@ -130,6 +160,14 @@
     {
       "source": "/status",
       "destination": "/status/index.html"
+    },
+    {
+      "source": "/support",
+      "destination": "/support/index.html"
+    },
+    {
+      "source": "/partners",
+      "destination": "/partners/index.html"
     },
     {
       "source": "/crm",

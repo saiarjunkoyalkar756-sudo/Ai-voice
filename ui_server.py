@@ -114,9 +114,12 @@ _PUBLIC_PATHS = {
     "/favicon.ico",
     "/login",
     "/status",
+    "/support",
+    "/partners",
     "/health",
     "/ready",
     "/api/public/status",
+    "/api/v2/support/public",
     "/pricing",
     "/platform",
     "/features",
@@ -695,6 +698,8 @@ from backend.integrations import router as integrations_v2_router
 from backend.webhooks import router as webhooks_v2_router
 from backend.campaigns import router as campaigns_v2_router
 from backend.billing import router as billing_v2_router, admin_router as admin_billing_router, webhooks_router as payment_webhooks_router
+from backend.support import router as support_v2_router, admin_router as admin_support_router
+from backend.partners import router as partners_v2_router, admin_router as admin_partners_router
 
 for _saas_router in (
     auth_v2_router,
@@ -713,6 +718,10 @@ for _saas_router in (
     billing_v2_router,
     admin_billing_router,
     payment_webhooks_router,
+    support_v2_router,
+    admin_support_router,
+    partners_v2_router,
+    admin_partners_router,
 ):
     app.include_router(_saas_router)
 
@@ -3472,6 +3481,24 @@ def public_status_page():
     path = os.path.join(FRONTEND_DIR, "status", "index.html")
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="Status page not found")
+    return FileResponse(path, media_type="text/html")
+
+
+@app.get("/support")
+def support_portal_page():
+    """Serve the customer support portal."""
+    path = os.path.join(FRONTEND_DIR, "support", "index.html")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Support portal not found")
+    return FileResponse(path, media_type="text/html")
+
+
+@app.get("/partners")
+def partners_portal_page():
+    """Serve the reseller & partner portal."""
+    path = os.path.join(FRONTEND_DIR, "partners", "index.html")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Partners portal not found")
     return FileResponse(path, media_type="text/html")
 
 

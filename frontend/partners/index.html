@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Partner &amp; Reseller Portal — Voicely AI</title>
+  <link rel="icon" type="image/png" href="/brand/logo-icon-64.png" />
+  <style id="auth-gate-style">#partner-shell{visibility:hidden !important}</style>
+  <style>
+    :root {
+      --bg: #070b14;
+      --surface: #0f1628;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f3f6fc;
+      --muted: #9aa7bd;
+      --accent: #2563eb;
+      --ok: #10b981;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #13203d 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 32px 16px 64px;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 22px; font-weight: 700; }
+    nav { display: flex; gap: 14px; font-size: 13px; }
+    nav a { color: var(--muted); text-decoration: none; }
+    nav a:hover { color: var(--text); }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
+    @media (max-width: 760px) { .kpis { grid-template-columns: 1fr 1fr; } }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin-bottom: 18px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-val { font-size: 22px; font-weight: 700; margin-top: 6px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 4px; }
+    input {
+      width: 100%;
+      background: rgba(7, 11, 20, 0.7);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      padding: 10px 12px;
+      font-size: 14px;
+    }
+    button {
+      margin-top: 12px;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .ref-box { display: flex; gap: 10px; align-items: center; }
+    .ref-box button { margin-top: 0; white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="partner-shell">
+    <header>
+      <h1>Voicely Partner &amp; Reseller Portal</h1>
+      <nav aria-label="Partner navigation">
+        <a href="https://app.voicelyai.in">Dashboard</a>
+        <a href="https://billing.voicelyai.in">Billing</a>
+        <a href="https://support.voicelyai.in">Support</a>
+      </nav>
+    </header>
+
+    <section class="card" id="register-card" style="display:none;">
+      <h2 style="margin:0 0 6px;font-size:17px;">Join the Voicely Partner Program</h2>
+      <p style="margin:0 0 12px;color:var(--muted);font-size:13px;">Earn recurring commission on every referred business workspace.</p>
+      <form id="partner-reg-form">
+        <label for="company-name">Agency / Company Name</label>
+        <input id="company-name" type="text" required minlength="2" placeholder="Acme AI Partners" />
+        <label for="custom-code">Preferred Referral Code (optional)</label>
+        <input id="custom-code" type="text" maxlength="24" placeholder="ACME15" />
+        <button type="submit">Activate Partner Account</button>
+        <div id="reg-msg" style="margin-top:8px;font-size:13px;"></div>
+      </form>
+    </section>
+
+    <div id="dashboard-view" style="display:none;">
+      <section class="card">
+        <div class="kpi-label">Your Referral Link</div>
+        <div class="ref-box" style="margin-top:8px;">
+          <input id="ref-url" type="text" readonly />
+          <button type="button" id="copy-ref-btn">Copy</button>
+        </div>
+      </section>
+
+      <div class="kpis">
+        <div class="card"><div class="kpi-label">Total Referrals</div><div class="kpi-val" id="kpi-refs">0</div></div>
+        <div class="card"><div class="kpi-label">Total Earned</div><div class="kpi-val" id="kpi-earned">₹0</div></div>
+        <div class="card"><div class="kpi-label">Pending Payout</div><div class="kpi-val" id="kpi-pending">₹0</div></div>
+        <div class="card"><div class="kpi-label">Paid Out</div><div class="kpi-val" id="kpi-paid">₹0</div></div>
+      </div>
+
+      <section class="card">
+        <h2 style="margin:0 0 6px;font-size:16px;">Referral History</h2>
+        <table>
+          <thead><tr><th>Referred Org</th><th>Code</th><th>Status</th><th>Date</th></tr></thead>
+          <tbody id="ref-rows"></tbody>
+        </table>
+      </section>
+
+      <section class="card">
+        <h2 style="margin:0 0 6px;font-size:16px;">Commission Ledger</h2>
+        <table>
+          <thead><tr><th>Transaction</th><th>Amount (INR)</th><th>Status</th><th>Date</th></tr></thead>
+          <tbody id="comm-rows"></tbody>
+        </table>
+      </section>
+
+      <section class="card">
+        <h2 style="margin:0 0 6px;font-size:16px;">Payout Settings</h2>
+        <form id="payout-form">
+          <label for="upi-or-bank">UPI ID / Bank Account Reference</label>
+          <input id="upi-or-bank" type="text" placeholder="partner@upi or HDFC ****1234" />
+          <button type="submit">Save Payout Details</button>
+          <span id="payout-msg" style="margin-left:10px;font-size:13px;"></span>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    async function init() {
+      const me = await fetch("/api/auth/me", { credentials: "include" });
+      if (!me.ok) {
+        window.location.replace("/login?next=" + encodeURIComponent(window.location.pathname || "/partners"));
+        return;
+      }
+      const gate = document.getElementById("auth-gate-style");
+      if (gate) gate.remove();
+
+      const dash = await fetch("/api/v2/partners/dashboard", { credentials: "include" });
+      const data = await dash.json();
+      if (!data.registered) {
+        document.getElementById("register-card").style.display = "block";
+        return;
+      }
+      document.getElementById("dashboard-view").style.display = "block";
+      document.getElementById("ref-url").value = data.referral_url || "";
+      document.getElementById("kpi-refs").textContent = String(data.stats?.total_referrals ?? 0);
+      document.getElementById("kpi-earned").textContent = "₹" + (data.stats?.total_earned_inr ?? 0);
+      document.getElementById("kpi-pending").textContent = "₹" + (data.stats?.pending_payout_inr ?? 0);
+      document.getElementById("kpi-paid").textContent = "₹" + (data.stats?.paid_payout_inr ?? 0);
+      document.getElementById("upi-or-bank").value = data.partner?.payout_details?.destination || "";
+
+      const refs = data.referrals || [];
+      document.getElementById("ref-rows").innerHTML = refs.length
+        ? refs.map((r) => `<tr><td>${esc(r.referred_org_id)}</td><td>${esc(r.referral_code)}</td><td>${esc(r.status)}</td><td>${new Date(r.created_at).toLocaleDateString()}</td></tr>`).join("")
+        : '<tr><td colspan="4" style="color:var(--muted)">No referrals recorded yet.</td></tr>';
+
+      const comms = data.commissions || [];
+      document.getElementById("comm-rows").innerHTML = comms.length
+        ? comms.map((c) => `<tr><td>${esc(c.transaction_id)}</td><td>₹${esc(c.amount_inr)}</td><td>${esc(c.status)}</td><td>${new Date(c.created_at).toLocaleDateString()}</td></tr>`).join("")
+        : '<tr><td colspan="4" style="color:var(--muted)">No commissions recorded yet.</td></tr>';
+    }
+
+    document.getElementById("partner-reg-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const res = await fetch("/api/v2/partners/register", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          company_name: document.getElementById("company-name").value,
+          referral_code: document.getElementById("custom-code").value || null,
+        }),
+      });
+      if (res.ok) window.location.reload();
+      else {
+        const d = await res.json();
+        document.getElementById("reg-msg").textContent = d.detail || "Registration failed";
+      }
+    });
+
+    document.getElementById("copy-ref-btn").addEventListener("click", () => {
+      navigator.clipboard?.writeText(document.getElementById("ref-url").value);
+    });
+
+    document.getElementById("payout-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const res = await fetch("/api/v2/partners/account", {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ payout_details: { destination: document.getElementById("upi-or-bank").value } }),
+      });
+      document.getElementById("payout-msg").textContent = res.ok ? "Saved" : "Failed to save";
+    });
+
+    init();
+  </script>
+</body>
+</html>
