@@ -167,3 +167,28 @@ def test_shared_banner_nav_script_served_and_wired(anon_client):
         page = anon_client.get(route)
         assert page.status_code == 200
         assert "/shared/site-nav.js" in page.text
+
+
+def test_subdomain_host_rewrites_noindex_and_cookie_domain(monkeypatch):
+    import auth
+    cfg_path = Path(ui_server.FRONTEND_DIR) / "vercel.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    host_rewrites = {
+        h.get("value"): r.get("destination")
+        for r in cfg.get("rewrites", [])
+        for h in r.get("has", [])
+        if h.get("type") == "host"
+    }
+    assert host_rewrites.get("app.voicelyai.in") == "/login.html"
+    assert host_rewrites.get("crm.voicelyai.in") == "/client-crm/index.html"
+    assert host_rewrites.get("admin.voicelyai.in") == "/admin/index.html"
+    assert host_rewrites.get("clients.voicelyai.in") == "/client-crm/index.html"
+    assert any(
+        any(h.get("key") == "X-Robots-Tag" and "noindex" in h.get("value", "") for h in rule.get("headers", []))
+        for rule in cfg.get("headers", [])
+    )
+
+    monkeypatch.delenv("AUTH_COOKIE_DOMAIN", raising=False)
+    assert auth.auth_cookie_domain() is None
+    monkeypatch.setenv("AUTH_COOKIE_DOMAIN", ".voicelyai.in")
+    assert auth.auth_cookie_domain() == ".voicelyai.in"

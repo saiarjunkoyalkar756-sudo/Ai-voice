@@ -739,22 +739,16 @@ async def login(request: Request):
     )
     payload = perform_login(body)
     response = JSONResponse(payload)
-    response.set_cookie(
-        key=AUTH_COOKIE_NAME,
-        value=payload["access_token"],
-        httponly=True,
-        secure=os.environ.get("ENVIRONMENT", "development") == "production",
-        samesite="lax",
-        max_age=TOKEN_EXPIRE_HOURS * 3600,
-        path="/",
-    )
+    from auth import set_auth_cookie
+
+    set_auth_cookie(response, payload["access_token"])
     return response
 
 
 @app.post("/api/auth/logout")
 async def logout(request: Request):
     from backend.auth import session_manager
-    from auth import _token_from_request, decode_token_payload
+    from auth import _token_from_request, clear_auth_cookie, decode_token_payload
 
     token = _token_from_request(request, None)
     if token:
@@ -766,7 +760,7 @@ async def logout(request: Request):
         except Exception:
             pass
     response = JSONResponse({"success": True})
-    response.delete_cookie(key=AUTH_COOKIE_NAME, path="/")
+    clear_auth_cookie(response)
     return response
 
 
@@ -839,7 +833,9 @@ async def google_auth(request: Request):
         organization = get_organization(org_id)
     payload = {"access_token": token, "token_type": "bearer", "email": user["email"], "user_id": user["id"], "org_id": org_id, "role": role, "is_superadmin": user.get("is_superadmin", False), "organization": organization}
     response = JSONResponse(payload)
-    response.set_cookie(key=AUTH_COOKIE_NAME, value=token, httponly=True, secure=os.environ.get("ENVIRONMENT", "development") == "production", samesite="lax", max_age=TOKEN_EXPIRE_HOURS * 3600, path="/")
+    from auth import set_auth_cookie
+
+    set_auth_cookie(response, token)
     return response
 
 

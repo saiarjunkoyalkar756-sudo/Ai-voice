@@ -19,6 +19,37 @@ API_SETTINGS_TOKEN_MINUTES = 60
 AUTH_COOKIE_NAME = "voicely_auth"
 
 
+def auth_cookie_domain() -> str | None:
+    """Return optional cross-subdomain session cookie domain (e.g. '.voicelyai.in')."""
+    val = os.environ.get("AUTH_COOKIE_DOMAIN", "").strip()
+    return val or None
+
+
+def set_auth_cookie(response: Any, token: str) -> None:
+    """Attach a hardened session cookie consistently across auth endpoints."""
+    kwargs: dict[str, Any] = {
+        "key": AUTH_COOKIE_NAME,
+        "value": token,
+        "httponly": True,
+        "secure": os.environ.get("ENVIRONMENT", "development").strip().lower() == "production",
+        "samesite": "lax",
+        "max_age": TOKEN_EXPIRE_HOURS * 3600,
+        "path": "/",
+    }
+    domain = auth_cookie_domain()
+    if domain:
+        kwargs["domain"] = domain
+    response.set_cookie(**kwargs)
+
+
+def clear_auth_cookie(response: Any) -> None:
+    """Delete session cookie for both host-only and configured cross-subdomain scope."""
+    response.delete_cookie(key=AUTH_COOKIE_NAME, path="/")
+    domain = auth_cookie_domain()
+    if domain:
+        response.delete_cookie(key=AUTH_COOKIE_NAME, path="/", domain=domain)
+
+
 def is_auth_enabled() -> bool:
     return not _is_auth_disabled()
 

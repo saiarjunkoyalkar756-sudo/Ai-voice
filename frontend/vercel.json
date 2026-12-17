@@ -37,16 +37,69 @@
       "headers": [
         { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate" }
       ]
+    },
+    {
+      "source": "/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "(app|crm|admin|clients)\\.voicelyai\\.in"
+        }
+      ],
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate" }
+      ]
     }
   ],
   "rewrites": [
     {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "app.voicelyai.in"
+        }
+      ],
+      "destination": "/login.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "crm.voicelyai.in"
+        }
+      ],
+      "destination": "/client-crm/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.voicelyai.in"
+        }
+      ],
+      "destination": "/admin/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "clients.voicelyai.in"
+        }
+      ],
+      "destination": "/client-crm/index.html"
+    },
+    {
       "source": "/api/:path*",
-      "destination": "https://3.27.169.179.nip.io/api/:path*"
+      "destination": "https://api.voicelyai.in/api/:path*"
     },
     {
       "source": "/_next/image",
-      "destination": "https://3.27.169.179.nip.io/_next/image"
+      "destination": "https://api.voicelyai.in/_next/image"
     },
     {
       "source": "/static/:path*",
@@ -74,7 +127,7 @@
     },
     {
       "source": "/dashboard",
-      "destination": "https://3.27.169.179.nip.io/dashboard"
+      "destination": "https://api.voicelyai.in/dashboard"
     },
     {
       "source": "/pricing",
@@ -170,7 +223,7 @@
     },
     {
       "source": "/whatsapp/chat/:number_id",
-      "destination": "https://3.27.169.179.nip.io/whatsapp/chat/:number_id"
+      "destination": "https://api.voicelyai.in/whatsapp/chat/:number_id"
     },
     {
       "source": "/tinglish-vk-realty",
@@ -182,35 +235,35 @@
     },
     {
       "source": "/tinglish-vk-realty/dashboard",
-      "destination": "https://3.27.169.179.nip.io/tinglish-vk-realty/dashboard"
+      "destination": "https://api.voicelyai.in/tinglish-vk-realty/dashboard"
     },
     {
       "source": "/tinglish-vk-realty/o/:role_slug",
-      "destination": "https://3.27.169.179.nip.io/tinglish-vk-realty/o/:role_slug"
+      "destination": "https://api.voicelyai.in/tinglish-vk-realty/o/:role_slug"
     },
     {
       "source": "/tinglish-vk-realty/o/:role_slug/dashboard",
-      "destination": "https://3.27.169.179.nip.io/tinglish-vk-realty/o/:role_slug/dashboard"
+      "destination": "https://api.voicelyai.in/tinglish-vk-realty/o/:role_slug/dashboard"
     },
     {
       "source": "/tinglish-vk-realty/whatsapp/chat/:number_id",
-      "destination": "https://3.27.169.179.nip.io/tinglish-vk-realty/whatsapp/chat/:number_id"
+      "destination": "https://api.voicelyai.in/tinglish-vk-realty/whatsapp/chat/:number_id"
     },
     {
       "source": "/v2",
-      "destination": "https://3.27.169.179.nip.io/v2"
+      "destination": "https://api.voicelyai.in/v2"
     },
     {
       "source": "/realestate",
-      "destination": "https://3.27.169.179.nip.io/realestate"
+      "destination": "https://api.voicelyai.in/realestate"
     },
     {
       "source": "/insurance",
-      "destination": "https://3.27.169.179.nip.io/insurance"
+      "destination": "https://api.voicelyai.in/insurance"
     },
     {
       "source": "/fintech",
-      "destination": "https://3.27.169.179.nip.io/fintech"
+      "destination": "https://api.voicelyai.in/fintech"
     }
   ]
 }

@@ -210,7 +210,7 @@ def api_register(body: RegisterBody):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     from fastapi.responses import JSONResponse
-    import os
+    from auth import set_auth_cookie
 
     response = JSONResponse(
         {
@@ -223,15 +223,7 @@ def api_register(body: RegisterBody):
             "role": role,
         }
     )
-    response.set_cookie(
-        key=AUTH_COOKIE_NAME,
-        value=token,
-        httponly=True,
-        secure=os.environ.get("ENVIRONMENT", "development") == "production",
-        samesite="lax",
-        max_age=TOKEN_EXPIRE_HOURS * 3600,
-        path="/",
-    )
+    set_auth_cookie(response, token)
     return response
 
 
@@ -258,7 +250,7 @@ def api_switch_org(body: SwitchOrgBody, ctx: AuthContext = Depends(require_auth_
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     from fastapi.responses import JSONResponse
-    import os
+    from auth import set_auth_cookie
 
     response = JSONResponse(
         {
@@ -269,15 +261,7 @@ def api_switch_org(body: SwitchOrgBody, ctx: AuthContext = Depends(require_auth_
             "organization": get_organization(org_id),
         }
     )
-    response.set_cookie(
-        key=AUTH_COOKIE_NAME,
-        value=token,
-        httponly=True,
-        secure=os.environ.get("ENVIRONMENT", "development") == "production",
-        samesite="lax",
-        max_age=TOKEN_EXPIRE_HOURS * 3600,
-        path="/",
-    )
+    set_auth_cookie(response, token)
     return response
 
 
@@ -672,13 +656,7 @@ def api_otp_login_verify(body: OtpLoginVerifyBody):
     }
 
     response = JSONResponse(payload)
-    response.set_cookie(
-        key=AUTH_COOKIE_NAME,
-        value=token,
-        httponly=True,
-        secure=os.environ.get("ENVIRONMENT", "development") == "production",
-        samesite="lax",
-        max_age=TOKEN_EXPIRE_HOURS * 3600,
-        path="/",
-    )
+    from auth import set_auth_cookie
+
+    set_auth_cookie(response, token)
     return response

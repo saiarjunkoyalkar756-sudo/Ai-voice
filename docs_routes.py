@@ -20,6 +20,35 @@ router = APIRouter(tags=["documentation"])
 
 REPO_ROOT = Path(__file__).resolve().parent
 DOCS_CONTENT = REPO_ROOT / "docs-docus" / "content"
+DOCS_DIR = REPO_ROOT / "docs"
+
+
+def _resolve_doc_path(file_arg: str) -> Path | None:
+    """Safely resolve a doc slug under docs-docus/content or docs/ without path traversal."""
+    cleaned = (file_arg or "").strip().replace("\\", "/").lstrip("/")
+    if not cleaned:
+        return None
+    if cleaned.endswith(".md"):
+        cleaned = cleaned[:-3]
+    try:
+        from backend.security import safe_subpath  # type: ignore
+    except ImportError:
+        def safe_subpath(root: Path, rel: str) -> Path | None:
+            try:
+                candidate = (root / rel).resolve()
+                root_res = root.resolve()
+                candidate.relative_to(root_res)
+                return candidate
+            except Exception:
+                return None
+
+    for base in (DOCS_CONTENT, DOCS_DIR):
+        if not base.is_dir():
+            continue
+        p = safe_subpath(base, f"{cleaned}.md")
+        if p and p.is_file():
+            return p
+    return None
 
 
 @router.get("/api/docs/status")
@@ -155,6 +184,7 @@ async def docs_tab():
     return HTMLResponse(content=html)
 
 
+@router.get("/docs")
 @router.get("/docs/")
 async def docs_index():
     """Serve the static docs HTML site."""
@@ -166,16 +196,18 @@ async def docs_index():
 
 @router.get("/docs/view")
 async def docs_view(file: str = ""):
-    """View individual markdown doc as HTML safely contained under DOCS_CONTENT."""
-    from backend.security import safe_subpath
+    """View individual markdown doc as HTML safely contained under DOCS_CONTENT or DOCS_DIR."""
+    if not file:
+        docs_html = REPO_ROOT / "docs_html" / "index.html"
+        if docs_html.is_file():
+            return HTMLResponse(content=docs_html.read_text(encoding="utf-8"))
+        return HTMLResponse(content="<h1>Documentation site building...</h1>", status_code=202)
 
-    if not file or "/" not in file:
-        return HTMLResponse(content=Path(REPO_ROOT / "docs_html" / "index.html").read_text(encoding="utf-8"))
-
-    category, doc_slug = file.split("/", 1)
-    doc_path = safe_subpath(DOCS_CONTENT, f"{category}/{doc_slug}.md")
+    doc_path = _resolve_doc_path(file)
     if not doc_path or not doc_path.is_file():
-        return HTMLResponse(content="<h1>❌ Document not found</h1>", status_code=404)
+        return HTMLResponse(content="<h1>Document not found</h1>", status_code=404)
+
+    doc_slug = doc_path.stem
 
     content = doc_path.read_text(encoding="utf-8")
 
@@ -214,8 +246,8 @@ async def docs_view(file: str = ""):
 </head>
 <body>
     <div class="nav">
-        <a href="/docs/">← Back to all docs</a>
-        <a href="/docs-tab">Docs Hub</a>
+        <a href="/">← Back to all docs</a>
+        <a href="/docs/">Docs Index</a>
     </div>
     <article>
         {html}
