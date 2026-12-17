@@ -43,7 +43,7 @@
       "has": [
         {
           "type": "host",
-          "value": "(app|crm|admin|clients)\\.voicelyai\\.in"
+          "value": "(app|crm|admin|clients|billing|support|partners)\\.voicelyai\\.in"
         }
       ],
       "headers": [
@@ -61,7 +61,17 @@
           "value": "app.voicelyai.in"
         }
       ],
-      "destination": "/login.html"
+      "destination": "/client-crm/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "status.voicelyai.in"
+        }
+      ],
+      "destination": "/status/index.html"
     },
     {
       "source": "/",
@@ -82,6 +92,36 @@
         }
       ],
       "destination": "/admin/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "billing.voicelyai.in"
+        }
+      ],
+      "destination": "/client-crm/index.html?tab=billing"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "support.voicelyai.in"
+        }
+      ],
+      "destination": "/support/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "partners.voicelyai.in"
+        }
+      ],
+      "destination": "/partners/index.html"
     },
     {
       "source": "/",
@@ -116,6 +156,18 @@
     {
       "source": "/admin",
       "destination": "/admin/index.html"
+    },
+    {
+      "source": "/status",
+      "destination": "/status/index.html"
+    },
+    {
+      "source": "/support",
+      "destination": "/support/index.html"
+    },
+    {
+      "source": "/partners",
+      "destination": "/partners/index.html"
     },
     {
       "source": "/crm",

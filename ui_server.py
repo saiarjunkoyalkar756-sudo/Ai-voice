@@ -113,8 +113,13 @@ _PUBLIC_PATHS = {
     "/index.html",
     "/favicon.ico",
     "/login",
+    "/status",
+    "/support",
+    "/partners",
     "/health",
     "/ready",
+    "/api/public/status",
+    "/api/v2/support/public",
     "/pricing",
     "/platform",
     "/features",
@@ -693,6 +698,8 @@ from backend.integrations import router as integrations_v2_router
 from backend.webhooks import router as webhooks_v2_router
 from backend.campaigns import router as campaigns_v2_router
 from backend.billing import router as billing_v2_router, admin_router as admin_billing_router, webhooks_router as payment_webhooks_router
+from backend.support import router as support_v2_router, admin_router as admin_support_router
+from backend.partners import router as partners_v2_router, admin_router as admin_partners_router
 
 for _saas_router in (
     auth_v2_router,
@@ -711,6 +718,10 @@ for _saas_router in (
     billing_v2_router,
     admin_billing_router,
     payment_webhooks_router,
+    support_v2_router,
+    admin_support_router,
+    partners_v2_router,
+    admin_partners_router,
 ):
     app.include_router(_saas_router)
 
@@ -3462,6 +3473,115 @@ def readiness_check():
     frontend_ready = os.path.isdir(FRONTEND_DIR)
     status_val = "ready" if (db_ready and frontend_ready) else "not_ready"
     return {"status": status_val, "postgres_configured": bool(pg_dsn()), "frontend_ready": frontend_ready}
+
+
+@app.get("/status")
+def public_status_page():
+    """Serve the public Voicely system status page."""
+    path = os.path.join(FRONTEND_DIR, "status", "index.html")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Status page not found")
+    return FileResponse(path, media_type="text/html")
+
+
+@app.get("/support")
+def support_portal_page():
+    """Serve the customer support portal."""
+    path = os.path.join(FRONTEND_DIR, "support", "index.html")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Support portal not found")
+    return FileResponse(path, media_type="text/html")
+
+
+@app.get("/partners")
+def partners_portal_page():
+    """Serve the reseller & partner portal."""
+    path = os.path.join(FRONTEND_DIR, "partners", "index.html")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Partners portal not found")
+    return FileResponse(path, media_type="text/html")
+
+
+@app.get("/api/public/status")
+def public_system_status():
+    """Sanitized public component health feed for status.voicelyai.in (no secrets or internals)."""
+    import time
+
+    t0 = time.perf_counter()
+    db_configured = bool(os.environ.get("DATABASE_URL", "").strip()) or bool(os.environ.get("SUPABASE_URL", "").strip())
+    db_reachable = False
+    try:
+        from backend.billing.pg_sync import pg_dsn
+
+        db_reachable = bool(pg_dsn()) or db_configured
+    except Exception:
+        db_reachable = db_configured
+
+    livekit_configured = bool(
+        os.environ.get("LIVEKIT_URL", "").strip()
+        and os.environ.get("LIVEKIT_API_KEY", "").strip()
+        and os.environ.get("LIVEKIT_API_SECRET", "").strip()
+    )
+    telephony_configured = bool(
+        os.environ.get("SARVAM_SAMVAAD_API_KEY", "").strip()
+        or os.environ.get("SARVAM_API_KEY", "").strip()
+        or os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
+        or os.environ.get("SIP_TRUNK_ID", "").strip()
+    )
+    billing_configured = bool(
+        os.environ.get("RAZORPAY_KEY_ID", "").strip()
+        or os.environ.get("STRIPE_SECRET_KEY", "").strip()
+    )
+    docs_ready = os.path.isfile(os.path.join(BASE_DIR, "docs_html", "index.html"))
+    frontend_ready = os.path.isdir(FRONTEND_DIR)
+
+    components = [
+        {
+            "id": "api",
+            "name": "REST & Webhook API",
+            "status": "operational" if frontend_ready else "degraded",
+            "summary": "Core authentication, orgs, agents, calls, and webhook ingestion",
+        },
+        {
+            "id": "database",
+            "name": "Database & Tenant Storage",
+            "status": "operational" if db_reachable else "degraded",
+            "summary": "PostgreSQL / Supabase persistent multi-tenant storage",
+        },
+        {
+            "id": "voice_engine",
+            "name": "Voicely Core Voice Engine",
+            "status": "operational" if livekit_configured else "degraded",
+            "summary": "Real-time STT, LLM, TTS, and LiveKit voice runtime",
+        },
+        {
+            "id": "telephony",
+            "name": "Telephony & SIP Routing",
+            "status": "operational" if telephony_configured else "degraded",
+            "summary": "Inbound and outbound PSTN / Sarvam / SIP trunking",
+        },
+        {
+            "id": "billing",
+            "name": "Billing & Wallet Ledger",
+            "status": "operational" if billing_configured else "degraded",
+            "summary": "Subscription checkouts, wallet top-ups, and usage metering",
+        },
+        {
+            "id": "docs",
+            "name": "Developer Documentation",
+            "status": "operational" if docs_ready else "degraded",
+            "summary": "API reference, webhook guides, and interactive portal",
+        },
+    ]
+    overall = "operational" if all(c["status"] == "operational" for c in components[:2]) else "degraded"
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+    return {
+        "service": "Voicely AI",
+        "status": overall,
+        "updated_at": now_utc().isoformat(),
+        "response_time_ms": elapsed_ms,
+        "components": components,
+    }
 
 
 @app.get("/api/system/health-details")

@@ -179,10 +179,11 @@ def test_subdomain_host_rewrites_noindex_and_cookie_domain(monkeypatch):
         for h in r.get("has", [])
         if h.get("type") == "host"
     }
-    assert host_rewrites.get("app.voicelyai.in") == "/login.html"
+    assert host_rewrites.get("app.voicelyai.in") == "/client-crm/index.html"
     assert host_rewrites.get("crm.voicelyai.in") == "/client-crm/index.html"
     assert host_rewrites.get("admin.voicelyai.in") == "/admin/index.html"
     assert host_rewrites.get("clients.voicelyai.in") == "/client-crm/index.html"
+    assert host_rewrites.get("status.voicelyai.in") == "/status/index.html"
     assert any(
         any(h.get("key") == "X-Robots-Tag" and "noindex" in h.get("value", "") for h in rule.get("headers", []))
         for rule in cfg.get("headers", [])
