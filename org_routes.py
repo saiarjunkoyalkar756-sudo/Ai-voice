@@ -187,14 +187,14 @@ def _require_org_admin(ctx: AuthContext, org_id: str) -> None:
 
 
 @router.post("/auth/register")
-def api_register(body: RegisterBody):
+def api_register(body: RegisterBody, request: Request):
     import os
-    # Self-service SaaS registration is enabled unless explicitly disabled in production
+    # Self-service SaaS registration is enabled unless explicitly disabled
     allow_reg = os.getenv("ALLOW_PUBLIC_REGISTRATION", "true").lower() in ("true", "1", "yes")
-    if not allow_reg and os.getenv("ENVIRONMENT", "development").lower() == "production":
+    if not allow_reg:
         raise HTTPException(
             status_code=403,
-            detail="Public registration is disabled in production. Contact an administrator for access.",
+            detail="Public registration is disabled. Contact an administrator for access.",
         )
     ensure_bootstrap()
     try:
@@ -231,12 +231,26 @@ def api_register(body: RegisterBody):
             "role": role,
         }
     )
-    set_auth_cookie(response, token)
+    set_auth_cookie(response, token, request=request)
     return response
 
 
+@router.post("/auth/sync-cookie")
+def api_sync_cookie(request: Request, ctx: AuthContext = Depends(require_auth_context)):
+    """Synchronize voicely_auth cookie from a valid Bearer token to prevent cookie/localStorage split-brain."""
+    from fastapi.responses import JSONResponse
+    from auth import AUTH_COOKIE_NAME, set_auth_cookie
+
+    auth_header = request.headers.get("Authorization", "")
+    token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else request.cookies.get(AUTH_COOKIE_NAME, "").strip()
+    resp = JSONResponse({"synced": True, "user_id": ctx.user_id, "org_id": ctx.org_id})
+    if token:
+        set_auth_cookie(resp, token, request=request)
+    return resp
+
+
 @router.post("/auth/switch-org")
-def api_switch_org(body: SwitchOrgBody, ctx: AuthContext = Depends(require_auth_context)):
+def api_switch_org(body: SwitchOrgBody, request: Request, ctx: AuthContext = Depends(require_auth_context)):
     ensure_bootstrap()
     user = None
     from org_store import get_user_by_id
@@ -259,17 +273,20 @@ def api_switch_org(body: SwitchOrgBody, ctx: AuthContext = Depends(require_auth_
 
     from fastapi.responses import JSONResponse
     from auth import set_auth_cookie
+    from backend.auth import session_manager
 
+    refresh_tok = session_manager.issue_refresh_token(user["id"], user["email"], org_id, role, bool(user.get("is_superadmin", False)))
     response = JSONResponse(
         {
             "access_token": token,
+            "refresh_token": refresh_tok,
             "token_type": "bearer",
             "org_id": org_id,
             "role": role,
             "organization": get_organization(org_id),
         }
     )
-    set_auth_cookie(response, token)
+    set_auth_cookie(response, token, request=request)
     return response
 
 
@@ -627,7 +644,7 @@ def api_otp_login_request(body: OtpLoginRequestBody):
 
 
 @router.post("/auth/otp-login/verify")
-def api_otp_login_verify(body: OtpLoginVerifyBody):
+def api_otp_login_verify(body: OtpLoginVerifyBody, request: Request):
     ensure_bootstrap()
     from backend.auth import session_manager
     from backend.security import auth_rate_limiter
@@ -644,6 +661,8 @@ def api_otp_login_verify(body: OtpLoginVerifyBody):
     user = get_user_by_email(email)
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
+    if not user.get("is_active", True):
+        raise HTTPException(status_code=403, detail="Account is suspended. Contact your administrator.")
 
     auth_rate_limiter.clear(f"otp_verify:{email}")
     token, org_id, role = _issue_token_for_user(user)
@@ -666,5 +685,5 @@ def api_otp_login_verify(body: OtpLoginVerifyBody):
     response = JSONResponse(payload)
     from auth import set_auth_cookie
 
-    set_auth_cookie(response, token)
+    set_auth_cookie(response, token, request=request)
     return response

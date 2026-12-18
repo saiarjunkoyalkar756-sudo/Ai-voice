@@ -101,13 +101,16 @@ def init_db() -> None:
                 CREATE INDEX IF NOT EXISTS idx_memberships_org ON memberships(org_id);
                 """
             )
-            try:
-                conn.execute(
-                    "ALTER TABLE organizations ADD COLUMN parent_org_id TEXT "
-                    "REFERENCES organizations(id) ON DELETE SET NULL"
-                )
-            except sqlite3.OperationalError:
-                pass
+            for col_sql in (
+                "ALTER TABLE organizations ADD COLUMN parent_org_id TEXT REFERENCES organizations(id) ON DELETE SET NULL",
+                "ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE users ADD COLUMN admin_notes TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE users ADD COLUMN last_login_at TEXT NULL",
+            ):
+                try:
+                    conn.execute(col_sql)
+                except sqlite3.OperationalError:
+                    pass
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_organizations_parent ON organizations(parent_org_id)"
             )
@@ -132,11 +135,15 @@ def _row_to_org(row: sqlite3.Row) -> dict:
 
 
 def _row_to_user(row: sqlite3.Row, *, include_hash: bool = False) -> dict:
+    keys = row.keys()
     out = {
         "id": row["id"],
         "email": row["email"],
         "display_name": row["display_name"],
         "is_superadmin": bool(row["is_superadmin"]),
+        "is_active": bool(row["is_active"]) if "is_active" in keys else True,
+        "admin_notes": row["admin_notes"] if "admin_notes" in keys else "",
+        "last_login_at": row["last_login_at"] if "last_login_at" in keys else None,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -275,9 +282,78 @@ def authenticate(email: str, password: str) -> dict | None:
     user = get_user_by_email(email)
     if not user:
         return None
+    if not user.get("is_active", True):
+        return None
     if not verify_password(password, user.pop("password_hash", "")):
         return None
+    touch_user_login(user["id"])
     return user
+
+
+def touch_user_login(user_id: str) -> None:
+    init_db()
+    now = _utc_now()
+    with _conn() as conn:
+        conn.execute("UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?", (now, now, user_id))
+
+
+def set_user_active(user_id: str, is_active: bool) -> dict | None:
+    init_db()
+    now = _utc_now()
+    with _conn() as conn:
+        cur = conn.execute(
+            "UPDATE users SET is_active = ?, updated_at = ? WHERE id = ?",
+            (1 if is_active else 0, now, user_id),
+        )
+        if cur.rowcount <= 0:
+            return None
+    return get_user_by_id(user_id)
+
+
+def update_user_notes(user_id: str, admin_notes: str) -> dict | None:
+    init_db()
+    now = _utc_now()
+    with _conn() as conn:
+        cur = conn.execute(
+            "UPDATE users SET admin_notes = ?, updated_at = ? WHERE id = ?",
+            (admin_notes.strip(), now, user_id),
+        )
+        if cur.rowcount <= 0:
+            return None
+    return get_user_by_id(user_id)
+
+
+def list_all_users_admin() -> list[dict]:
+    init_db()
+    with _conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT u.id, u.email, u.display_name, u.is_superadmin, u.is_active, u.admin_notes,
+                   u.last_login_at, u.created_at, u.updated_at,
+                   m.org_id, m.role, o.name AS org_name, o.status AS org_status
+            FROM users u
+            LEFT JOIN memberships m ON m.user_id = u.id
+            LEFT JOIN organizations o ON o.id = m.org_id
+            ORDER BY u.created_at DESC
+            """
+        ).fetchall()
+    return [
+        {
+            "user_id": r["id"],
+            "email": r["email"],
+            "display_name": r["display_name"],
+            "is_superadmin": bool(r["is_superadmin"]),
+            "is_active": bool(r["is_active"]) if r["is_active"] is not None else True,
+            "admin_notes": r["admin_notes"] or "",
+            "last_login_at": r["last_login_at"],
+            "created_at": r["created_at"],
+            "org_id": r["org_id"] or "",
+            "org_name": r["org_name"] or "",
+            "org_status": r["org_status"] or "",
+            "role": r["role"] or "member",
+        }
+        for r in rows
+    ]
 
 
 def update_user_password(email: str, new_password: str) -> bool:
@@ -309,21 +385,24 @@ def create_user(
         ).fetchone()
         if existing:
             raise ValueError("Email already registered")
-        conn.execute(
-            """
-            INSERT INTO users (id, email, password_hash, display_name, is_superadmin, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                user_id,
-                email.strip().lower(),
-                hash_password(password),
-                display_name or email.split("@")[0],
-                1 if is_superadmin else 0,
-                now,
-                now,
-            ),
-        )
+        try:
+            conn.execute(
+                """
+                INSERT INTO users (id, email, password_hash, display_name, is_superadmin, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    email.strip().lower(),
+                    hash_password(password),
+                    display_name or email.split("@")[0],
+                    1 if is_superadmin else 0,
+                    now,
+                    now,
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("Email already registered") from exc
     return get_user_by_id(user_id) or {}
 
 
@@ -394,7 +473,7 @@ def create_organization(
     slug_candidate = base_slug
     meta_json = json.dumps(metadata or {})
     with _conn() as conn:
-        for i in range(20):
+        for i in range(25):
             try:
                 conn.execute(
                     """
@@ -407,7 +486,8 @@ def create_organization(
                 )
                 break
             except sqlite3.IntegrityError:
-                slug_candidate = f"{base_slug}-{i + 1}"
+                suffix = f"{i + 1}" if i < 10 else uuid.uuid4().hex[:6]
+                slug_candidate = f"{base_slug[:40]}-{suffix}"
         else:
             raise ValueError("Could not allocate unique slug")
 
@@ -640,22 +720,61 @@ def register_user_with_org(
     display_name: str = "",
     org_name: str | None = None,
 ) -> tuple[dict, dict]:
-    """Self-serve signup: new user + new org (or join default if org_name omitted)."""
+    """Self-serve signup: atomically create user, isolated workspace org, and owner membership."""
     init_db()
-    user = create_user(email=email, password=password, display_name=display_name)
-    if org_name:
-        org = create_organization(name=org_name, created_by_user_id=user["id"])
-    else:
-        now = _utc_now()
-        with _conn() as conn:
+    clean_email = email.strip().lower()
+    clean_display = (display_name or clean_email.split("@")[0]).strip()
+    workspace_name = (org_name or f"{clean_display}'s Workspace").strip()
+    now = _utc_now()
+    user_id = str(uuid.uuid4())
+    org_id = str(uuid.uuid4())
+    base_slug = _slugify(workspace_name)
+    slug_candidate = base_slug
+    p_hash = hash_password(password)
+
+    with _conn() as conn:
+        existing = conn.execute(
+            "SELECT id FROM users WHERE email = ? COLLATE NOCASE", (clean_email,)
+        ).fetchone()
+        if existing:
+            raise ValueError("Email already registered")
+        try:
             conn.execute(
                 """
-                INSERT INTO memberships (id, user_id, org_id, role, created_at, updated_at)
-                VALUES (?, ?, ?, 'member', ?, ?)
+                INSERT INTO users (id, email, password_hash, display_name, is_superadmin, is_active, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 0, 1, ?, ?)
                 """,
-                (str(uuid.uuid4()), user["id"], DEFAULT_ORG_ID, now, now),
+                (user_id, clean_email, p_hash, clean_display, now, now),
             )
-        org = get_organization(DEFAULT_ORG_ID) or {}
-    if org:
-        sync_org_and_user(org, user, "member" if not org_name else "owner")
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("Email already registered") from exc
+
+        for i in range(25):
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO organizations (id, name, slug, status, metadata, created_at, updated_at)
+                    VALUES (?, ?, ?, 'active', '{}', ?, ?)
+                    """,
+                    (org_id, workspace_name, slug_candidate, now, now),
+                )
+                break
+            except sqlite3.IntegrityError:
+                suffix = f"{i + 1}" if i < 10 else uuid.uuid4().hex[:6]
+                slug_candidate = f"{base_slug[:40]}-{suffix}"
+        else:
+            raise ValueError("Could not allocate unique slug")
+
+        conn.execute(
+            """
+            INSERT INTO memberships (id, user_id, org_id, role, created_at, updated_at)
+            VALUES (?, ?, ?, 'owner', ?, ?)
+            """,
+            (str(uuid.uuid4()), user_id, org_id, now, now),
+        )
+
+    user = get_user_by_id(user_id) or {}
+    org = get_organization(org_id) or {}
+    if org and user:
+        sync_org_and_user(org, user, "owner")
     return user, org

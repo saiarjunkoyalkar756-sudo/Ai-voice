@@ -32,8 +32,10 @@ def require_org_roles(allowed_roles: Iterable[str]):
 def rls_session_statements(ctx: AuthContext) -> list[tuple[str, tuple[str, ...]]]:
     """Return parameterized SET LOCAL statements for PostgreSQL RLS enforcement."""
     org_val = str(ctx.org_id or "")
+    user_val = str(ctx.user_id or "")
     super_val = "true" if ctx.is_superadmin else "false"
     return [
         ("SELECT set_config('app.current_org_id', %s, true)", (org_val,)),
+        ("SELECT set_config('app.current_user_id', %s, true)", (user_val,)),
         ("SELECT set_config('app.is_superadmin', %s, true)", (super_val,)),
     ]

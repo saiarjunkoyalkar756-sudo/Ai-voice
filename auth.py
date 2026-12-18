@@ -19,33 +19,52 @@ API_SETTINGS_TOKEN_MINUTES = 60
 AUTH_COOKIE_NAME = "voicely_auth"
 
 
-def auth_cookie_domain() -> str | None:
-    """Return optional cross-subdomain session cookie domain (e.g. '.voicelyai.in')."""
+def auth_cookie_domain(request: Request | None = None) -> str | None:
+    """Return optional cross-subdomain session cookie domain (e.g. '.voicelyai.in') when host matches."""
     val = os.environ.get("AUTH_COOKIE_DOMAIN", "").strip()
-    return val or None
+    if not val:
+        return None
+    if request is not None:
+        host = (request.headers.get("host") or request.url.hostname or "").split(":", 1)[0].lower()
+        root = val.lstrip(".").lower()
+        if host and host != root and not host.endswith("." + root):
+            return None
+    return val
 
 
-def set_auth_cookie(response: Any, token: str) -> None:
+def _is_secure_cookie(request: Request | None = None) -> bool:
+    is_prod = os.environ.get("ENVIRONMENT", "development").strip().lower() == "production"
+    if request is not None:
+        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").split(",")[0].strip().lower()
+        host = (request.headers.get("host") or request.url.hostname or "").split(":", 1)[0].lower()
+        if host in {"localhost", "127.0.0.1", "::1"} and proto != "https":
+            return False
+        if proto == "https":
+            return True
+    return is_prod
+
+
+def set_auth_cookie(response: Any, token: str, request: Request | None = None) -> None:
     """Attach a hardened session cookie consistently across auth endpoints."""
     kwargs: dict[str, Any] = {
         "key": AUTH_COOKIE_NAME,
         "value": token,
         "httponly": True,
-        "secure": os.environ.get("ENVIRONMENT", "development").strip().lower() == "production",
+        "secure": _is_secure_cookie(request),
         "samesite": "lax",
         "max_age": TOKEN_EXPIRE_HOURS * 3600,
         "path": "/",
     }
-    domain = auth_cookie_domain()
+    domain = auth_cookie_domain(request)
     if domain:
         kwargs["domain"] = domain
     response.set_cookie(**kwargs)
 
 
-def clear_auth_cookie(response: Any) -> None:
+def clear_auth_cookie(response: Any, request: Request | None = None) -> None:
     """Delete session cookie for both host-only and configured cross-subdomain scope."""
     response.delete_cookie(key=AUTH_COOKIE_NAME, path="/")
-    domain = auth_cookie_domain()
+    domain = auth_cookie_domain(request)
     if domain:
         response.delete_cookie(key=AUTH_COOKIE_NAME, path="/", domain=domain)
 
@@ -236,7 +255,7 @@ def require_auth_media(request: Request, credentials: HTTPAuthorizationCredentia
         ctx = payload_to_auth_context(decode_token_payload(credentials.credentials))
         set_request_org(ctx.org_id)
         return ctx.email
-    token = request.query_params.get("token", "").strip()
+    token = request.query_params.get("token", "").strip() or request.cookies.get(AUTH_COOKIE_NAME, "").strip()
     if token:
         ctx = payload_to_auth_context(decode_token_payload(token))
         set_request_org(ctx.org_id)

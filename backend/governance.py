@@ -29,6 +29,16 @@ class GovernanceStore:
             "bulk_campaigns": {"enabled": True, "description": "Allow outbound bulk calling campaigns"},
             "google_oauth": {"enabled": True, "description": "Enable Google Identity Services login"},
             "url_kb_ingest": {"enabled": True, "description": "Allow SSRF-protected URL ingestion in Knowledge Base"},
+            "maintenance_mode": {"enabled": False, "description": "Block tenant mutations while keeping admin & health routes live"},
+        }
+        self._voice_providers: dict[str, dict[str, Any]] = {
+            "sarvam": {"enabled": True, "kind": "stt_tts_telephony", "label": "Sarvam AI (STT / TTS / Samvaad)"},
+            "soniox": {"enabled": True, "kind": "stt", "label": "Soniox Realtime STT"},
+            "cartesia": {"enabled": True, "kind": "tts", "label": "Cartesia Sonic TTS"},
+            "gemini": {"enabled": True, "kind": "llm_tts", "label": "Google Gemini LLM & TTS"},
+            "elevenlabs": {"enabled": True, "kind": "tts", "label": "ElevenLabs TTS"},
+            "twilio": {"enabled": True, "kind": "telephony", "label": "Twilio Programmable Voice"},
+            "telnyx": {"enabled": True, "kind": "telephony", "label": "Telnyx Voice SIP"},
         }
 
     def record_audit(
@@ -64,6 +74,59 @@ class GovernanceStore:
         if org_id:
             items = [item for item in items if item.get("org_id") == org_id]
         return items[:limit]
+
+    def is_maintenance_mode(self) -> bool:
+        with self._lock:
+            return bool(self._feature_flags.get("maintenance_mode", {}).get("enabled", False))
+
+    def list_voice_providers(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            return {k: dict(v) for k, v in self._voice_providers.items()}
+
+    def set_voice_provider(self, name: str, enabled: bool, updated_by: str) -> dict[str, Any]:
+        key = name.strip().lower()
+        with self._lock:
+            entry = self._voice_providers.get(key)
+            if not entry:
+                raise ValueError(f"Unknown voice provider: {name}")
+            entry["enabled"] = bool(enabled)
+            entry["updated_by"] = updated_by
+            entry["updated_at"] = _utc_now().isoformat()
+            snap = dict(entry)
+        self.record_audit(
+            action="voice_provider.updated",
+            actor_email=updated_by or "system",
+            target_type="voice_provider",
+            target_id=key,
+            details={"enabled": bool(enabled)},
+        )
+        return snap
+
+    def revoke_impersonation(self, impersonation_id: str, actor_email: str) -> dict[str, Any] | None:
+        now = _utc_now().isoformat()
+        with self._lock:
+            for item in self._impersonations:
+                if item.get("id") == impersonation_id:
+                    item["revoked_at"] = now
+                    found = dict(item)
+                    break
+            else:
+                found = None
+        if found:
+            sb = get_saas_supabase()
+            if sb:
+                try:
+                    sb.table("org_impersonations").update({"revoked_at": now}).eq("id", impersonation_id).execute()
+                except Exception:
+                    pass
+            self.record_audit(
+                action="impersonation.revoked",
+                actor_email=actor_email,
+                org_id=found.get("org_id"),
+                target_type="impersonation",
+                target_id=impersonation_id,
+            )
+        return found
 
     def set_kill_switch(
         self,

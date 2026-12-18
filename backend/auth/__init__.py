@@ -8,10 +8,11 @@ import threading
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from auth import create_access_token, decode_token_payload, require_auth_context
+from auth import create_access_token, decode_token_payload, require_auth_context, set_auth_cookie
 from backend.supabase_store import get_saas_supabase, rows as sb_rows
 from backend.tenancy import require_org_context, require_org_roles
 from tenancy import AuthContext
@@ -239,9 +240,11 @@ class CreateApiKeyBody(BaseModel):
 
 
 @router.post("/refresh")
-async def refresh_session(body: RefreshBody):
+async def refresh_session(body: RefreshBody, request: Request):
     access, new_refresh = session_manager.rotate_refresh_token(body.refresh_token)
-    return {"access_token": access, "refresh_token": new_refresh, "token_type": "bearer"}
+    resp = JSONResponse({"access_token": access, "refresh_token": new_refresh, "token_type": "bearer"})
+    set_auth_cookie(resp, access, request=request)
+    return resp
 
 
 @router.post("/revoke")

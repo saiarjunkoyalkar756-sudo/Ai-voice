@@ -269,6 +269,18 @@ async def add_security_headers(request: Request, call_next):
             if origin not in ALLOWED_ORIGINS and origin_host != req_host:
                 return JSONResponse({"detail": "CSRF origin check failed"}, status_code=403)
 
+    if (
+        request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        and not request.url.path.startswith(("/api/auth/", "/api/admin/", "/api/webhooks/", "/api/v2/webhooks/"))
+    ):
+        try:
+            from backend.governance import governance_store
+
+            if governance_store.is_maintenance_mode():
+                return JSONResponse({"detail": "Platform is currently in maintenance mode. Please try again shortly."}, status_code=503)
+        except Exception:
+            pass
+
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -778,12 +790,11 @@ async def logout(request: Request):
 @app.get("/api/auth/google/config")
 async def google_auth_config():
     """Return public OAuth & registration feature flags needed by the login UI."""
-    is_prod = os.environ.get("ENVIRONMENT", "development").strip().lower() == "production"
     allow_reg = os.environ.get("ALLOW_PUBLIC_REGISTRATION", "true").strip().lower() in {"1", "true", "yes"}
     return {
         "configured": bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip()),
         "client_id": os.environ.get("GOOGLE_CLIENT_ID", "").strip(),
-        "public_registration_enabled": (not is_prod) or allow_reg,
+        "public_registration_enabled": allow_reg,
     }
 
 
@@ -829,24 +840,33 @@ async def google_auth(request: Request):
     user = get_user_by_email(email)
     organization = None
     if not user:
-        if os.environ.get("ENVIRONMENT", "development").lower() == "production" and os.environ.get("ALLOW_PUBLIC_REGISTRATION", "true").lower() not in {"1", "true", "yes"}:
+        if os.environ.get("ALLOW_PUBLIC_REGISTRATION", "true").lower() not in {"1", "true", "yes"}:
             raise HTTPException(status_code=403, detail="Google account is not provisioned. Contact your administrator.")
         display_name = str(claims.get("name") or email.split("@", 1)[0])[:120]
-        user, organization = register_user_with_org(
-            email=email,
-            password=secrets.token_urlsafe(32),
-            display_name=display_name,
-            org_name=f"{display_name}'s Workspace",
-        )
+        try:
+            user, organization = register_user_with_org(
+                email=email,
+                password=secrets.token_urlsafe(32),
+                display_name=display_name,
+                org_name=f"{display_name}'s Workspace",
+            )
+        except ValueError:
+            user = get_user_by_email(email)
+            if not user:
+                raise
+    if not user.get("is_active", True):
+        raise HTTPException(status_code=403, detail="Account is suspended. Contact your administrator.")
     token, org_id, role = _issue_token_for_user(user, None)
+    from backend.auth import session_manager
+    refresh_tok = session_manager.issue_refresh_token(user["id"], user["email"], org_id, role, bool(user.get("is_superadmin", False)))
     if organization is None:
         from org_store import get_organization
         organization = get_organization(org_id)
-    payload = {"access_token": token, "token_type": "bearer", "email": user["email"], "user_id": user["id"], "org_id": org_id, "role": role, "is_superadmin": user.get("is_superadmin", False), "organization": organization}
+    payload = {"access_token": token, "refresh_token": refresh_tok, "token_type": "bearer", "email": user["email"], "user_id": user["id"], "org_id": org_id, "role": role, "is_superadmin": user.get("is_superadmin", False), "organization": organization}
     response = JSONResponse(payload)
     from auth import set_auth_cookie
 
-    set_auth_cookie(response, token)
+    set_auth_cookie(response, token, request=request)
     return response
 
 
@@ -3915,7 +3935,9 @@ async def custom_http_exception_handler(request: Request, exc: StarletteHTTPExce
 @app.get("/admin", response_class=HTMLResponse)
 async def get_admin_console(request: Request):
     if is_auth_enabled() and not _has_valid_session(request):
-        return RedirectResponse(url="/login", status_code=302)
+        from urllib.parse import quote
+        nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(url=f"/login?next={quote(nxt)}", status_code=302)
     served = _serve_spa_html("admin/index.html")
     if served is not None:
         return served
@@ -3925,7 +3947,9 @@ async def get_admin_console(request: Request):
 @app.get("/crm", response_class=HTMLResponse)
 async def get_client_crm(request: Request):
     if is_auth_enabled() and not _has_valid_session(request):
-        return RedirectResponse(url="/login", status_code=302)
+        from urllib.parse import quote
+        nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(url=f"/login?next={quote(nxt)}", status_code=302)
     served = _serve_spa_html("client-crm/index.html")
     if served is not None:
         return served
@@ -3935,7 +3959,9 @@ async def get_client_crm(request: Request):
 @app.get("/dashboard", response_class=HTMLResponse)
 async def get_dashboard(request: Request):
     if is_auth_enabled() and not _has_valid_session(request):
-        return RedirectResponse(url="/login", status_code=302)
+        from urllib.parse import quote
+        nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(url=f"/login?next={quote(nxt)}", status_code=302)
 
     served = _serve_spa_html("dashboard.html")
     if served is not None:

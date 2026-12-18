@@ -1,11 +1,20 @@
-import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261215e";
+import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261218a";
+import {
+  renderBillingRevenueTab,
+  renderOverviewTab,
+  renderPartnersAdminTab,
+  renderSupportAdminTab,
+  renderSystemSettingsTab,
+  renderUsersEnhancedTab,
+  renderVoiceAITab,
+} from "/static/admin/admin-ops.js?v=20261218a";
 
 const statusEl = document.getElementById("admin-status");
 const rolePill = document.getElementById("admin-role-pill");
 const contentEl = document.getElementById("admin-content");
 const pageTitleEl = document.getElementById("page-title");
 const pageSubEl = document.getElementById("page-subtitle");
-let activeTab = "orgs";
+let activeTab = new URLSearchParams(window.location.search).get("tab") || "overview";
 
 function initChrome() {
   if (window.lucide?.createIcons) window.lucide.createIcons();
@@ -21,7 +30,14 @@ function initChrome() {
   document.getElementById("logout-btn")?.addEventListener("click", async () => {
     try { await apiFetch("/api/auth/logout", { method: "POST" }); } catch (e) {}
     setToken("");
+    localStorage.removeItem("voicely-refresh-token");
     window.location.href = "/login";
+  });
+  document.getElementById("v2-global-search")?.addEventListener("input", (ev) => {
+    const q = String(ev.target.value || "").toLowerCase().trim();
+    contentEl.querySelectorAll("tbody tr").forEach((tr) => {
+      tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? "" : "none";
+    });
   });
 }
 
@@ -589,14 +605,20 @@ async function render() {
     document.getElementById("auth-gate-style")?.remove();
     statusEl.textContent = me.email;
     rolePill.textContent = "Superadmin";
-    if (activeTab === "orgs") await renderOrgs();
-    else if (activeTab === "users") await renderUsers();
+    if (activeTab === "overview") await renderOverviewTab(contentEl);
+    else if (activeTab === "orgs") await renderOrgs();
+    else if (activeTab === "users") await renderUsersEnhancedTab(contentEl, render);
     else if (activeTab === "numbers") await renderNumbers();
     else if (activeTab === "plans") await renderPlans();
+    else if (activeTab === "billing_rev") await renderBillingRevenueTab(contentEl);
+    else if (activeTab === "voice_ai") await renderVoiceAITab(contentEl, render);
+    else if (activeTab === "support") await renderSupportAdminTab(contentEl, render);
+    else if (activeTab === "partners") await renderPartnersAdminTab(contentEl, render);
     else if (activeTab === "webhooks") await renderWebhooksAndAudit();
     else if (activeTab === "integrations") await renderIntegrations();
     else if (activeTab === "health") await renderHealth();
     else if (activeTab === "governance") await renderGovernance();
+    else if (activeTab === "settings") await renderSystemSettingsTab(contentEl, render);
   } catch (err) {
     if (err.status === 401 || err.status === 403 || /not authenticated|unauthorized|invalid.*token|expired/i.test(err.message || "")) {
       setToken("");

@@ -33,6 +33,7 @@ export async function apiFetch(path, options = {}) {
       const r2 = await fetch("/api/v2/auth/refresh", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ refresh_token: refreshToken }),
       });
       if (r2.ok) {
@@ -40,7 +41,9 @@ export async function apiFetch(path, options = {}) {
         setToken(tok.access_token);
         if (tok.refresh_token) localStorage.setItem("voicely-refresh-token", tok.refresh_token);
         headers.Authorization = `Bearer ${tok.access_token}`;
-        resp = await fetch(path, { ...options, headers, credentials: "include" });
+        resp = await fetch(path, { ...options, headers, credentials: "include", signal: options.signal || controller.signal });
+      } else {
+        localStorage.removeItem("voicely-refresh-token");
       }
     }
   }

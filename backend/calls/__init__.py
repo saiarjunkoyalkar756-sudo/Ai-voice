@@ -47,8 +47,9 @@ synced_call_store = SyncedCallStore()
 async def _merged_calls(ctx: AuthContext, limit: int) -> list[dict[str, Any]]:
     org_id = str(ctx.org_id or "")
     synced = synced_call_store.list_calls(None if ctx.is_superadmin else org_id)
+    fetch_limit = limit if ctx.is_superadmin else max(limit * 4, 200)
     try:
-        rows = await fetch_call_logs(limit=limit) or []
+        rows = await fetch_call_logs(limit=fetch_limit) or []
     except Exception:
         rows = []
     if not ctx.is_superadmin:

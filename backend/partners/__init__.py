@@ -415,3 +415,27 @@ async def admin_create_commission(
         status=body.status,
     )
     return {"commission": comm}
+
+
+@admin_router.get("/commissions")
+async def admin_list_commissions(_ctx: AuthContext = Depends(require_superadmin)):
+    with partner_store._lock:
+        items = [dict(c) for c in partner_store._commissions]
+    items.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    return {"commissions": items}
+
+
+@admin_router.patch("/commissions/{commission_id}")
+async def admin_update_commission_status(
+    commission_id: str,
+    status: CommissionStatus,
+    _ctx: AuthContext = Depends(require_superadmin),
+):
+    with partner_store._lock:
+        for c in partner_store._commissions:
+            if c.get("id") == commission_id:
+                c["status"] = status
+                if status == "paid":
+                    c["paid_at"] = datetime.now(timezone.utc).isoformat()
+                return {"commission": dict(c)}
+    raise HTTPException(status_code=404, detail="Commission not found")

@@ -1,15 +1,16 @@
-import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261215e";
+import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261218a";
 import { openRazorpayOrder, renderBillingWorkspace } from "/static/client-crm/billing.js?v=20261215c";
 import {
   renderAnalyticsWorkspace,
   renderCampaignsWorkspace,
   renderConversationsWorkspace,
+  renderCrmDirectoryWorkspace,
   renderDevelopersWorkspace,
   renderIntegrationsWorkspace,
   renderKnowledgeWorkspace,
   renderLeadsWorkspace,
   renderTeamWorkspace,
-} from "/static/client-crm/workspace-ops.js?v=20261215d";
+} from "/static/client-crm/workspace-ops.js?v=20261218a";
 
 const statusEl = document.getElementById("crm-status");
 const rolePill = document.getElementById("crm-role-pill");
@@ -297,12 +298,14 @@ function initChrome() {
       shell?.classList.toggle("sidebar-collapsed");
     }
   });
-  document.getElementById("sidebar-close")?.addEventListener("click", () => {
+  const closeMobileSidebar = () => {
     document.getElementById("app-shell")?.classList.remove("sidebar-open");
     document.getElementById("sidebar")?.classList.remove("open");
     const bd = document.getElementById("sidebar-backdrop");
     if (bd) bd.hidden = true;
-  });
+  };
+  document.getElementById("sidebar-close")?.addEventListener("click", closeMobileSidebar);
+  document.getElementById("sidebar-backdrop")?.addEventListener("click", closeMobileSidebar);
   document.getElementById("refresh-btn")?.addEventListener("click", () => { showLoading("Refreshing workspace…"); render(); });
   document.getElementById("logout-btn")?.addEventListener("click", async () => {
     try { await apiFetch("/api/auth/logout", { method: "POST" }); } catch (e) {}
@@ -319,8 +322,8 @@ function initChrome() {
 }
 
 async function syncWorkspaceChrome(me) {
-  currentOrgId = me.org_id || "";
-  currentOrgName = me.org_name || "Workspace";
+  currentOrgId = me.org_id || me.current_organization?.id || "";
+  currentOrgName = me.current_organization?.name || me.org_name || "Workspace";
   if (statusEl) statusEl.textContent = me.email || "Signed in";
   if (rolePill) rolePill.textContent = `${currentOrgName} (${me.role || "member"})`;
   if (adminLinkBtn) adminLinkBtn.hidden = !me.is_superadmin;
@@ -340,14 +343,17 @@ async function syncWorkspaceChrome(me) {
         switcherEl.innerHTML = organizations.map((o) => `<option value="${esc(o.id)}" ${o.id === currentOrgId ? "selected" : ""}>${esc(o.name)}</option>`).join("") || `<option value="${esc(currentOrgId)}">${esc(currentOrgName)}</option>`;
       } catch (e) {}
     }
-    try {
-      switcherEl.addEventListener("change", async () => {
+    switcherEl.addEventListener("change", async () => {
+      try {
         const res = await apiFetch("/api/auth/switch-org", { method: "POST", body: JSON.stringify({ org_id: switcherEl.value }) });
         if (res.access_token) setToken(res.access_token);
+        if (res.refresh_token) localStorage.setItem("voicely-refresh-token", res.refresh_token);
         selectedAgentId = null;
         render();
-      });
-    } catch (e) {}
+      } catch (err) {
+        alert(err.message || "Failed to switch workspace");
+      }
+    });
   }
 }
 
@@ -369,13 +375,14 @@ function updateNotifications(bill, agents, numbers, leads) {
 }
 
 async function renderOverview(me, signal) {
-  const [ov, bill, camps, agentsRes, numsRes, leadsRes] = await Promise.all([
+  const [ov, bill, camps, agentsRes, numsRes, leadsRes, crmSum] = await Promise.all([
     apiFetch("/api/v2/analytics/overview", { signal }),
     apiFetch("/api/v2/billing/summary", { signal }),
     apiFetch("/api/v2/campaigns", { signal }),
     apiFetch("/api/v2/agents", { signal }).catch(() => ({ agents: [] })),
     apiFetch("/api/v2/telephony/numbers", { signal }).catch(() => ({ numbers: [] })),
     apiFetch("/api/v2/leads", { signal }).catch(() => ({ leads: [] })),
+    apiFetch("/api/v2/crm/summary", { signal }).catch(() => ({})),
   ]);
   const campList = camps.campaigns || [];
   const agents = agentsRes.agents || [];
@@ -415,9 +422,9 @@ async function renderOverview(me, signal) {
     </section>
 
     <div class="metric-strip card">
-      <div class="metric-cell"><span class="section-label">Calls</span><strong class="metric-value">${esc(ov.total_calls)}</strong><span class="metric-meta">${esc(ov.total_minutes)} mins total</span></div>
-      <div class="metric-cell"><span class="section-label">Qualification</span><strong class="metric-value">${esc(ov.qualification_rate)}%</strong><span class="metric-meta">${esc(ov.qualified_leads)} qualified</span></div>
-      <div class="metric-cell"><span class="section-label">AI Employees</span><strong class="metric-value">${agents.length}</strong><span class="metric-meta">${numbers.length} phone numbers</span></div>
+      <div class="metric-cell"><span class="section-label">Calls</span><strong class="metric-value">${esc(crmSum.calls_made ?? ov.total_calls)}</strong><span class="metric-meta">${esc(crmSum.successful_calls ?? 0)} ok · ${esc(crmSum.failed_calls ?? 0)} failed · ${esc(ov.total_minutes)}m</span></div>
+      <div class="metric-cell"><span class="section-label">Contacts &amp; Leads</span><strong class="metric-value">${esc(crmSum.total_contacts ?? 0)} / ${esc(crmSum.total_leads ?? ov.total_leads)}</strong><span class="metric-meta">${esc(crmSum.new_leads ?? 0)} new · ${esc(crmSum.open_follow_ups ?? 0)} follow-ups</span></div>
+      <div class="metric-cell"><span class="section-label">AI Employees</span><strong class="metric-value">${agents.length}</strong><span class="metric-meta">${numbers.length} numbers · ${esc(crmSum.active_campaigns ?? 0)} active campaigns</span></div>
       <div class="metric-cell"><span class="section-label">Campaigns</span><strong class="metric-value">${campList.length}</strong><span class="metric-meta">${campList.filter((c) => c.status === "running").length} active</span></div>
     </div>
 
@@ -1080,15 +1087,32 @@ async function render() {
   activeAbort = thisAbort;
   const { signal } = thisAbort;
 
+  let me;
   try {
-    const me = await apiFetch("/api/auth/me", { signal });
+    me = await apiFetch("/api/auth/me", { signal });
     if (activeAbort !== thisAbort) return;
     document.getElementById("auth-gate-style")?.remove();
     await syncWorkspaceChrome(me);
+  } catch (err) {
+    if (activeAbort !== thisAbort) return;
+    document.getElementById("auth-gate-style")?.remove();
+    if (err.status === 401 || /not authenticated|unauthorized|invalid.*token|expired|revoked/i.test(err.message || "")) {
+      setToken("");
+      localStorage.removeItem("voicely-refresh-token");
+      const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
+      window.location.replace(`/login?next=${nextUrl}`);
+      return;
+    }
+    if (statusEl) statusEl.textContent = "Connection issue";
+    contentEl.innerHTML = `<div class="card"><h3>Unable to load workspace</h3><p class="muted">${esc(err.message || "Session check timed out.")}</p><button class="btn btn-primary btn-voicely" type="button" onclick="window.location.reload()">Retry</button></div>`;
+    return;
+  }
 
+  try {
     if (activeTab === "overview") await renderOverview(me, signal);
     else if (activeTab === "agents") await (selectedAgentId ? renderAgentWorkspace() : renderAgents());
     else if (activeTab === "leads") await renderLeadsWorkspace(contentEl, render);
+    else if (activeTab === "crm_ops") await renderCrmDirectoryWorkspace(contentEl, render);
     else if (activeTab === "calls") await renderConversationsWorkspace(contentEl);
     else if (activeTab === "campaigns") await renderCampaignsWorkspace(contentEl, render);
     else if (activeTab === "numbers") await renderNumbers();
@@ -1100,16 +1124,14 @@ async function render() {
     else if (activeTab === "settings") await renderSettings();
     else if (activeTab === "developers") await renderDevelopersWorkspace(contentEl, currentOrgId, render);
   } catch (err) {
-    if (activeAbort !== thisAbort || err.name === "AbortError" || err.message?.includes("timed out")) return;
-    if (err.status === 401 || err.status === 403 || /not authenticated|unauthorized|invalid.*token|expired/i.test(err.message || "")) {
+    if (activeAbort !== thisAbort || err.name === "AbortError") return;
+    if (err.status === 401) {
       setToken("");
       const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
       window.location.replace(`/login?next=${nextUrl}`);
       return;
     }
-    document.getElementById("auth-gate-style")?.remove();
-    if (statusEl) statusEl.textContent = "Sign-in required";
-    contentEl.innerHTML = `<div class="card"><h3>Workspace notice</h3><p class="muted">${esc(err.message)}</p><a class="btn btn-primary btn-voicely" href="/login">Sign in</a></div>`;
+    contentEl.innerHTML = `<div class="card"><h3>${err.status === 403 ? "Access restricted" : "Error loading view"}</h3><p class="muted">${esc(err.message)}</p></div>`;
   }
 }
 

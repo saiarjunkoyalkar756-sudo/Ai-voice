@@ -45,23 +45,43 @@
 
         <nav class="section-nav" id="nav" aria-label="Primary">
           <div class="sidebar-group-label">Platform Admin</div>
-          <button type="button" class="nav-item nav-btn active btn-voicely btn-voicely--soft" data-tab="orgs" data-title="Organizations" data-subtitle="Manage tenant workspaces, owners, and workspace status">
+          <button type="button" class="nav-item nav-btn active btn-voicely btn-voicely--soft" data-tab="overview" data-title="Platform Overview" data-subtitle="Real-time SaaS KPIs, revenue, user growth, call activity, and system health">
+            <span class="nav-icon" data-lucide="layout-dashboard" aria-hidden="true"></span>
+            <span class="nav-label">Overview</span>
+          </button>
+          <button type="button" class="nav-item nav-btn" data-tab="orgs" data-title="Organizations" data-subtitle="Manage tenant workspaces, owners, members, and workspace status">
             <span class="nav-icon" data-lucide="building-2" aria-hidden="true"></span>
             <span class="nav-label">Organizations</span>
           </button>
-          <button type="button" class="nav-item nav-btn" data-tab="users" data-title="Platform Users" data-subtitle="View all users, organization memberships, and roles">
+          <button type="button" class="nav-item nav-btn" data-tab="users" data-title="Platform Users" data-subtitle="Search, suspend/reactivate, inspect profiles, add notes, and export users">
             <span class="nav-icon" data-lucide="users" aria-hidden="true"></span>
             <span class="nav-label">Users</span>
+          </button>
+          <button type="button" class="nav-item nav-btn" data-tab="plans" data-title="Plans &amp; Pricing" data-subtitle="Configure Free, Starter, Pro, Business, Enterprise plans, limits, and credits">
+            <span class="nav-icon" data-lucide="layers" aria-hidden="true"></span>
+            <span class="nav-label">Plans &amp; Pricing</span>
+          </button>
+          <button type="button" class="nav-item nav-btn" data-tab="billing_rev" data-title="Billing &amp; Revenue" data-subtitle="Platform MRR, transactions, invoices, refunds, and payment gateway status">
+            <span class="nav-icon" data-lucide="credit-card" aria-hidden="true"></span>
+            <span class="nav-label">Billing &amp; Revenue</span>
+          </button>
+          <button type="button" class="nav-item nav-btn" data-tab="voice_ai" data-title="Voice AI Management" data-subtitle="Monitor voice calls, minutes, provider status, and runtime toggles">
+            <span class="nav-icon" data-lucide="mic" aria-hidden="true"></span>
+            <span class="nav-label">Voice AI</span>
           </button>
           <button type="button" class="nav-item nav-btn" data-tab="numbers" data-title="Phone Number Pool" data-subtitle="Provision and route DIDs across tenant organizations">
             <span class="nav-icon" data-lucide="phone" aria-hidden="true"></span>
             <span class="nav-label">Phone Number Pool</span>
           </button>
-          <button type="button" class="nav-item nav-btn" data-tab="plans" data-title="Pricing &amp; Billing Admin" data-subtitle="Configure backend plan prices, usage rates, taxes, and issue superadmin wallet credits">
-            <span class="nav-icon" data-lucide="credit-card" aria-hidden="true"></span>
-            <span class="nav-label">Pricing &amp; Billing</span>
+          <button type="button" class="nav-item nav-btn" data-tab="support" data-title="Support Tickets" data-subtitle="Track, prioritize, and resolve customer support tickets">
+            <span class="nav-icon" data-lucide="life-buoy" aria-hidden="true"></span>
+            <span class="nav-label">Support</span>
           </button>
-          <button type="button" class="nav-item nav-btn" data-tab="webhooks" data-title="Payment &amp; Webhook Events" data-subtitle="Monitor Stripe/Razorpay webhook deliveries, failures, DLQ retries, and billing audit logs">
+          <button type="button" class="nav-item nav-btn" data-tab="partners" data-title="Partner Program" data-subtitle="Approve resellers, track referrals, and manage commissions">
+            <span class="nav-icon" data-lucide="handshake" aria-hidden="true"></span>
+            <span class="nav-label">Partners</span>
+          </button>
+          <button type="button" class="nav-item nav-btn" data-tab="webhooks" data-title="Webhooks &amp; Audit" data-subtitle="Monitor Stripe/Razorpay webhook deliveries, DLQ retries, and billing audit logs">
             <span class="nav-icon" data-lucide="webhook" aria-hidden="true"></span>
             <span class="nav-label">Webhooks &amp; Audit</span>
           </button>
@@ -73,9 +93,13 @@
             <span class="nav-icon" data-lucide="heart-pulse" aria-hidden="true"></span>
             <span class="nav-label">System Health</span>
           </button>
-          <button type="button" class="nav-item nav-btn" data-tab="governance" data-title="Governance &amp; Controls" data-subtitle="Emergency outbound kill switches, audited support impersonation, feature flags, and governance audit">
+          <button type="button" class="nav-item nav-btn" data-tab="governance" data-title="Governance &amp; Security" data-subtitle="Emergency kill switches, audited impersonation, feature flags, and audit logs">
             <span class="nav-icon" data-lucide="shield-alert" aria-hidden="true"></span>
             <span class="nav-label">Governance</span>
+          </button>
+          <button type="button" class="nav-item nav-btn" data-tab="settings" data-title="System Settings" data-subtitle="Maintenance mode, OAuth/email/payment config status, and platform flags">
+            <span class="nav-icon" data-lucide="settings" aria-hidden="true"></span>
+            <span class="nav-label">System Settings</span>
           </button>
 
           <div class="sidebar-group-label">Workspaces</div>
@@ -133,6 +157,6 @@
   </div>
 
   <script src="/static/vendor/lucide/lucide.min.js"></script>
-  <script type="module" src="/static/admin/admin.js?v=20261215e"></script>
+  <script type="module" src="/static/admin/admin.js?v=20261218a"></script>
 </body>
 </html>

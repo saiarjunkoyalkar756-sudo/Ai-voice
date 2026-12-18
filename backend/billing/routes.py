@@ -758,3 +758,50 @@ async def admin_audit_logs(
     _ctx: AuthContext = Depends(require_superadmin),
 ):
     return {"audit_logs": billing_store.list_audit_logs(org_id=org_id)}
+
+
+@admin_router.get("/revenue")
+async def admin_billing_revenue(_ctx: AuthContext = Depends(require_superadmin)):
+    """Real platform-wide billing, subscription, transaction, and invoice summary."""
+    import os
+
+    txns = list(billing_store._transactions.values())
+    invoices = list(billing_store._invoices.values())
+    subs = list(billing_store._subscriptions.values())
+    plans_by_code = {p["code"]: p for p in billing_store.list_plans(include_inactive=True)}
+
+    succeeded = [t for t in txns if str(t.get("status") or "").lower() in {"succeeded", "captured", "paid"}]
+    failed = [t for t in txns if str(t.get("status") or "").lower() in {"failed", "error"}]
+    refunded = [t for t in txns if str(t.get("status") or "").lower() in {"refunded", "partially_refunded"}]
+    total_revenue_inr = round(sum(float(t.get("amount", 0)) for t in succeeded if str(t.get("currency") or "INR").upper() == "INR"), 2)
+
+    active_subs = [s for s in subs if str(s.get("status") or "").lower() in {"active", "trialing"}]
+    mrr_inr = 0.0
+    free_subs = 0
+    paid_subs = 0
+    for s in active_subs:
+        plan = plans_by_code.get(s.get("plan_code") or "", {})
+        price_inr = float(plan.get("monthly_price_inr") or 0)
+        if price_inr > 0:
+            paid_subs += 1
+            mrr_inr += price_inr
+        else:
+            free_subs += 1
+
+    return {
+        "total_revenue_inr": total_revenue_inr,
+        "mrr_inr": round(mrr_inr, 2),
+        "active_subscriptions": len(active_subs),
+        "free_subscriptions": free_subs,
+        "paid_subscriptions": paid_subs,
+        "successful_payments": len(succeeded),
+        "failed_payments": len(failed),
+        "refunds_count": len(refunded),
+        "providers": {
+            "razorpay_configured": bool(os.environ.get("RAZORPAY_KEY_ID", "").strip() and os.environ.get("RAZORPAY_KEY_SECRET", "").strip()),
+            "stripe_configured": bool(os.environ.get("STRIPE_SECRET_KEY", "").strip()),
+            "active_gateway": os.environ.get("PAYMENT_PROVIDER", "razorpay").strip().lower(),
+        },
+        "recent_transactions": sorted(txns, key=lambda x: str(x.get("created_at") or ""), reverse=True)[:25],
+        "recent_invoices": sorted(invoices, key=lambda x: str(x.get("created_at") or ""), reverse=True)[:25],
+    }
