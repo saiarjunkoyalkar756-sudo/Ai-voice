@@ -1024,6 +1024,7 @@
       }
       const data = await res.json();
       setAuthToken(data.access_token);
+      window.posthog?.capture("user_logged_in", { method: "password" });
       window.location.replace(targetDashboard(data));
     } catch (err) {
       errorEl.textContent = err.message || "Login failed";
@@ -1075,6 +1076,7 @@
             const data = await loginResponse.json().catch(() => ({}));
             if (!loginResponse.ok) throw new Error(data.detail || "Google sign-in failed");
             setAuthToken(data.access_token);
+            window.posthog?.capture("user_logged_in", { method: "google" });
             window.location.replace(targetDashboard(data));
           } catch (err) {
             status.textContent = err.message || "Google sign-in failed";
@@ -1157,6 +1159,7 @@
         if (!res.ok) throw new Error(data.detail || "Verification failed.");
 
         setAuthToken(data.access_token);
+        window.posthog?.capture("user_logged_in", { method: "otp" });
         window.location.replace(DASHBOARD);
       } catch (err) {
         otpError.textContent = err.message || "Verification failed.";
@@ -1253,6 +1256,7 @@
         if (loginRes.ok) {
           const loginData = await loginRes.json();
           setAuthToken(loginData.access_token);
+          window.posthog?.capture("user_logged_in", { method: "password_reset" });
           setTimeout(() => window.location.replace(DASHBOARD), 800);
         } else {
           setTimeout(backToPasswordLogin, 1500);
@@ -1294,6 +1298,7 @@
         }
         const data = await res.json();
         setAuthToken(data.access_token);
+        window.posthog?.capture("user_signed_up", { method: "password" });
         window.location.replace(DASHBOARD);
       } catch (err) {
         errorEl.textContent = err.message || "Registration failed";

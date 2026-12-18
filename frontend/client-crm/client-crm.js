@@ -1,4 +1,4 @@
-import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261215e";
+import { apiFetch, esc, setToken, identifyPostHogUser } from "/static/shared/api.js?v=20261215e";
 import { openRazorpayOrder, renderBillingWorkspace } from "/static/client-crm/billing.js?v=20261215c";
 import {
   renderAnalyticsWorkspace,
@@ -593,6 +593,13 @@ async function renderAgents() {
         }),
       });
       const newAgent = created?.data?.agent || created?.agent || {};
+      try {
+        window.posthog?.capture("agent_created", {
+          language: fd.get("language"),
+          tts_provider: voiceParts[0],
+          qualification_question_count: qList.length,
+        });
+      } catch (_) {}
       selectedAgentId = newAgent.id || null;
       if (selectedAgentId) {
         agentWorkspaceTab = "test";
@@ -1083,6 +1090,7 @@ async function render() {
   try {
     const me = await apiFetch("/api/auth/me", { signal });
     if (activeAbort !== thisAbort) return;
+    identifyPostHogUser(me);
     document.getElementById("auth-gate-style")?.remove();
     await syncWorkspaceChrome(me);
 

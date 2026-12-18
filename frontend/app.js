@@ -94,14 +94,35 @@ function getAuthToken() {
 
 function setAuthToken(token) {
   if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
-  else localStorage.removeItem(AUTH_TOKEN_KEY);
+  else {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    // Logout / expired session: start the next visitor with a fresh PostHog identity
+    const ph = window.posthog;
+    if (ph && typeof ph.get_property === "function" && ph.get_property("$user_state") === "identified") ph.reset();
+  }
 }
 window.setAuthToken = setAuthToken;
+
+// Identify the signed-in user in PostHog: stable user_id as distinct id, email etc. as person properties
+function identifyPostHogUser(profile) {
+  const ph = window.posthog;
+  if (!ph || !profile || !profile.user_id) return;
+  const distinctId = String(profile.user_id);
+  if (typeof ph.get_distinct_id === "function" && ph.get_distinct_id() === distinctId) return;
+  ph.identify(distinctId, {
+    email: profile.email,
+    role: profile.role,
+    org_id: profile.org_id,
+    org_name: profile.org_name,
+    is_superadmin: profile.is_superadmin,
+  });
+}
 
 async function loadAuthProfile() {
   try {
     const profile = await apiJson("/api/auth/me");
     state.auth = profile;
+    identifyPostHogUser(profile);
     renderOrgSwitcher();
     updateClientsNavVisibility();
     if (typeof window.vkApplyFeatureGate === "function" && Array.isArray(profile.features) && profile.features.length) {
@@ -1680,6 +1701,7 @@ function setupTestCall() {
     try {
       const res = await dispatchTestCall(phone, agentId);
       if (res.status === "error") throw new Error(res.message || "Dispatch failed");
+      window.posthog?.capture("test_call_dispatched", { source: "test_call_form", has_agent: Boolean(agentId) });
       const msg = `Dispatched to ${res.phone}. Room: ${res.room}`;
       if (resultEl) resultEl.textContent = msg;
       showToast("Call dispatched successfully", "success");
@@ -1827,6 +1849,8 @@ async function dispatchMakeCall(phone) {
     const res = await dispatchTestCall(normalized, "");
     if (res.status === "error") throw new Error(res.message || "Dispatch failed");
     const dialed = res.phone || normalized;
+    window.posthog?.capture("test_call_dispatched", { source: "make_call_modal" });
+    window.posthog?.captureLog?.({ body: "test call dispatched", level: "info", attributes: { source: "make_call_modal" } });
     rememberRecentCallPhone(dialed);
     renderMakeCallRecent();
     makeCallDispatching = false;
@@ -2230,6 +2254,17 @@ async function dispatchCampaign() {
 
     const results = res.results || [];
     const ok = results.filter((r) => r.status === "ok").length;
+    window.posthog?.capture("bulk_campaign_dispatched", {
+      total_numbers: results.length,
+      dispatched_count: ok,
+      max_concurrent: payload.max_concurrent,
+      respect_window: payload.respect_window,
+    });
+    window.posthog?.captureLog?.({
+      body: "bulk campaign dispatched",
+      level: ok === results.length ? "info" : "warn",
+      attributes: { total_numbers: results.length, dispatched_count: ok, max_concurrent: payload.max_concurrent },
+    });
     if (statusEl) {
       statusEl.textContent = res.campaign_id
         ? `${ok}/${results.length} dispatched · ID ${res.campaign_id.slice(0, 8)}…`
@@ -2655,11 +2690,13 @@ function setupModals() {
       if (!res.ok) throw new Error("Invalid credentials");
       const data = await res.json();
       setAuthToken(data.access_token);
+      window.posthog?.capture("user_logged_in", { method: "password", source: "dashboard_modal" });
       closeModal("modal-login");
       showToast("Signed in successfully", "success");
       await bootstrapData();
       await loadAssistants();
     } catch (err) {
+      window.posthog?.captureLog?.({ body: "dashboard login failed", level: "warn", attributes: { method: "password", source: "dashboard_modal" } });
       showToast(err.message || "Login failed", "error");
     }
   });
