@@ -245,12 +245,14 @@ async def preview_voice_sample(
     body: VoicePreviewBody,
     _ctx: AuthContext = Depends(require_org_context),
 ):
-    """Synthesize a real short sample via Sarvam/Cartesia when configured, or report provider availability honestly."""
+    """Synthesize a real short sample via Sarvam/Cartesia/Gemini when configured, or fall back to browser preview."""
+    from secrets_manager import get_secret
+
     provider = body.provider.strip().lower()
     text = body.text.strip()[:220] or "Hello from Voicely."
 
     if provider == "sarvam":
-        sarvam_key = (os.environ.get("SARVAM_API_KEY") or "").strip()
+        sarvam_key = (get_secret("SARVAM_API_KEY") or os.environ.get("SARVAM_API_KEY") or "").strip()
         if not sarvam_key:
             return {
                 "supported": False,
@@ -300,7 +302,7 @@ async def preview_voice_sample(
             }
 
     if provider == "cartesia":
-        cartesia_key = (os.environ.get("CARTESIA_API_KEY") or "").strip()
+        cartesia_key = (get_secret("CARTESIA_API_KEY") or os.environ.get("CARTESIA_API_KEY") or "").strip()
         if not cartesia_key:
             return {
                 "supported": False,
@@ -335,11 +337,46 @@ async def preview_voice_sample(
                 }
         except Exception:
             pass
+
+    if provider == "gemini":
+        import io
+        import wave
+        from gemini_tts import DEFAULT_GEMINI_TTS_MODEL, iter_gemini_pcm_frames_with_keys, resolve_gemini_api_keys
+
+        try:
+            api_keys = resolve_gemini_api_keys()
+            pcm_chunks: list[bytes] = []
+            sample_rate = 24000
+            async for frame in iter_gemini_pcm_frames_with_keys(
+                text,
+                api_keys=api_keys,
+                model=DEFAULT_GEMINI_TTS_MODEL,
+                voice=body.voice_id or "Kore",
+            ):
+                sample_rate = frame.sample_rate or 24000
+                pcm_chunks.append(bytes(frame.data))
+            if pcm_chunks:
+                buf = io.BytesIO()
+                with wave.open(buf, "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(sample_rate)
+                    wf.writeframes(b"".join(pcm_chunks))
+                return {
+                    "supported": True,
+                    "provider": "gemini",
+                    "voice_id": body.voice_id,
+                    "mime_type": "audio/wav",
+                    "audio_base64": base64.b64encode(buf.getvalue()).decode("ascii"),
+                }
+        except Exception:
+            pass
+
     return {
         "supported": False,
         "provider": provider,
         "voice_id": body.voice_id,
-        "limitation": f"Server preview requires live provider credentials for '{provider}'; using browser preview.",
+        "limitation": "Using browser speech preview for this voice.",
         "fallback_text": text,
     }
 

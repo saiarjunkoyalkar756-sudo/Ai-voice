@@ -1,4 +1,4 @@
-import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261218b";
+import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261218c";
 import { openRazorpayOrder, renderBillingWorkspace } from "/static/client-crm/billing.js?v=20261215c";
 import {
   renderAnalyticsWorkspace,
@@ -10,7 +10,7 @@ import {
   renderKnowledgeWorkspace,
   renderLeadsWorkspace,
   renderTeamWorkspace,
-} from "/static/client-crm/workspace-ops.js?v=20261218b";
+} from "/static/client-crm/workspace-ops.js?v=20261218c";
 
 const statusEl = document.getElementById("crm-status");
 const rolePill = document.getElementById("crm-role-pill");
@@ -81,7 +81,7 @@ function mountLiveBrowserCall(container, agentObj) {
   if (!container || !agentObj?.id) return;
   const agentName = agentObj.name || "AI Employee";
   const langLabel = Array.isArray(agentObj.languages) ? agentObj.languages[0] : (agentObj.language || "en-in");
-  const voiceLabel = `${agentObj.tts_provider || "sarvam"} (${agentObj.tts_voice_id || "kavya"})`;
+  const voiceLabel = agentObj.tts_voice_id || "kavya";
 
   container.innerHTML = `
     <div class="vk-livecall-console">
@@ -454,7 +454,22 @@ async function renderAgents() {
     apiFetch("/api/assistants/settings/catalog").catch(() => ({})),
   ]);
   const templates = templatesRes.templates || [];
-  const voiceOptions = (catalogRes.voices?.recommended || []).slice(0, 15);
+  const allVoiceGroups = [
+    ...(catalogRes.voices?.recommended || []),
+    ...(catalogRes.voices?.sarvam || []),
+    ...(catalogRes.voices?.google || []),
+    ...(catalogRes.voices?.cartesia || []),
+    ...(catalogRes.voices?.elevenlabs || []),
+  ];
+  const seenVoices = new Set();
+  const voiceOptions = [];
+  for (const v of allVoiceGroups) {
+    const prov = v.provider || "sarvam";
+    const key = `${prov}|${v.id}`;
+    if (!v.id || seenVoices.has(key)) continue;
+    seenVoices.add(key);
+    voiceOptions.push(v);
+  }
   const languageOptions = (catalogRes.languages || [{ code: "en-in", label: "English (India)" }, { code: "hi", label: "Hindi" }, { code: "te", label: "Telugu" }]).slice(0, 12);
 
   contentEl.innerHTML = `
@@ -493,9 +508,9 @@ async function renderAgents() {
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end">
           <label class="field"><span>Primary Language</span><select class="input" name="language">${languageOptions.map((l) => `<option value="${esc(l.code)}">${esc(l.label)}</option>`).join("")}</select></label>
-          <label class="field"><span>Voice (Provider | Voice)</span>
+          <label class="field"><span>Voice</span>
             <select class="input" name="voice" id="builder-voice-select">
-              ${voiceOptions.map((v) => `<option value="${esc(v.provider)}|${esc(v.id)}">${esc(v.name)} · ${esc(v.provider)} (${esc(v.gender || "neutral")})</option>`).join("") || `<option value="sarvam|kavya">Kavya · sarvam (female)</option>`}
+              ${voiceOptions.map((v) => `<option value="${esc(v.provider)}|${esc(v.id)}">${esc(v.name)} (${esc(v.gender || "neutral")}${v.quality ? ` · ${esc(v.quality)}` : ""})</option>`).join("") || `<option value="sarvam|kavya">Kavya (female)</option>`}
             </select>
           </label>
           <button type="button" class="btn btn-secondary" id="preview-voice-btn">▶ Preview Voice</button>
@@ -512,7 +527,7 @@ async function renderAgents() {
             <h3 style="margin:0">${esc(a.name || a.id)}</h3>
             <span class="tag ${a.is_active ? "tag-ok" : "tag-muted"}">${esc(a.metadata?.lifecycle_state || (a.is_active ? "published" : "draft"))}</span>
           </div>
-          <p class="muted" style="margin:6px 0">${esc((a.languages || ["en-in"]).join(", "))} · ${esc(a.tts_provider || "sarvam")} (${esc(a.tts_voice_id || "kavya")})</p>
+          <p class="muted" style="margin:6px 0">${esc((a.languages || ["en-in"]).join(", "))} · ${esc(a.tts_voice_id || "kavya")}</p>
           <p class="muted" style="font-size:13px">${esc(a.purpose || a.description || "AI Voice Employee")}</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
             <button type="button" class="btn btn-primary btn-voicely btn-sm" data-demo-agent="${esc(a.id)}">Browser Demo Call</button>
@@ -546,11 +561,13 @@ async function renderAgents() {
   });
 
   document.getElementById("preview-voice-btn")?.addEventListener("click", async () => {
-    const val = document.getElementById("builder-voice-select")?.value || "sarvam|kavya";
+    const sel = document.getElementById("builder-voice-select");
+    const val = sel?.value || "sarvam|kavya";
     const [provider, voice_id] = val.split("|");
+    const voiceLabel = sel?.options?.[sel.selectedIndex]?.textContent || voice_id;
     const lang = contentEl.querySelector("select[name=language]")?.value || "en-in";
     const box = document.getElementById("create-agent-status");
-    if (box) box.textContent = `Testing voice sample for ${voice_id} (${provider})…`;
+    if (box) box.textContent = `Testing voice sample for ${voiceLabel}…`;
     const res = await apiFetch("/api/v2/agents/voices/preview", {
       method: "POST",
       body: JSON.stringify({ provider, voice_id, language: lang }),
@@ -559,7 +576,7 @@ async function renderAgents() {
       if (lastPreviewAudio) lastPreviewAudio.pause();
       lastPreviewAudio = new Audio(`data:${res.mime_type || "audio/wav"};base64,${res.audio_base64}`);
       lastPreviewAudio.play().catch(() => {});
-      if (box) box.textContent = `Playing cloud TTS sample (${provider}: ${voice_id}).`;
+      if (box) box.textContent = `Playing voice sample (${voiceLabel}).`;
     } else {
       if (box) box.textContent = res.limitation || "Using browser speech preview.";
       if (window.speechSynthesis && res.fallback_text) {
@@ -725,7 +742,7 @@ async function renderAgentWorkspace() {
     const post = config.post_call_action || {};
     panel.innerHTML = `<div class="card"><h3>Post-Call Outcomes</h3><p class="muted">Delivery: <strong>${esc(post.delivery_method || "webhook")}</strong> · Summary: ${post.include_summary ? "Yes" : "No"} · Transcript: ${post.include_full_transcript ? "Yes" : "No"}</p></div>`;
   } else if (agentWorkspaceTab === "voice") {
-    panel.innerHTML = `<div class="card"><h3>Voice &amp; Language</h3><p class="muted">Provider: <strong>${esc(agent.tts_provider || "sarvam")}</strong> · Voice: <strong>${esc(agent.tts_voice_id || "kavya")}</strong> · Languages: ${esc((agent.languages || []).join(", "))}</p></div>`;
+    panel.innerHTML = `<div class="card"><h3>Voice &amp; Language</h3><p class="muted">Voice: <strong>${esc(agent.tts_voice_id || "kavya")}</strong> · Languages: ${esc((agent.languages || []).join(", "))}</p></div>`;
   } else if (agentWorkspaceTab === "safety") {
     panel.innerHTML = `
       <form id="agent-safety-form" class="card">
