@@ -82,17 +82,25 @@ def ensure_org_in_supabase(org_id: str) -> None:
     if not supabase:
         return
     try:
+        existing = supabase.table("organizations").select("id").eq("id", oid).limit(1).execute()
+        if getattr(existing, "data", None):
+            return
         from org_store import get_organization
 
         org = get_organization(oid)
+        slug = (org or {}).get("slug", oid[:8])
         row = {
             "id": oid,
             "name": (org or {}).get("name", "Workspace"),
-            "slug": (org or {}).get("slug", oid[:8]),
+            "slug": slug,
             "status": (org or {}).get("status", "active"),
             "metadata": (org or {}).get("metadata") or {},
         }
-        supabase.table("organizations").upsert([row], on_conflict="id").execute()
+        try:
+            supabase.table("organizations").upsert([row], on_conflict="id").execute()
+        except Exception:
+            row["slug"] = f"{str(slug)[:40]}-{oid[:6]}"
+            supabase.table("organizations").upsert([row], on_conflict="id").execute()
     except Exception as exc:
         logger.warning("Unable to mirror org %s to Supabase: %s", oid, exc)
 
@@ -146,8 +154,36 @@ def sync_orgs_and_users_batch(
             }
 
     for batch in _chunks(list(org_rows.values())):
-        supabase.table("organizations").upsert(batch, on_conflict="id").execute()
+        try:
+            supabase.table("organizations").upsert(batch, on_conflict="id").execute()
+        except Exception as exc:
+            logger.warning("Org batch upsert conflict, falling back to per-row: %s", exc)
+            for row in batch:
+                try:
+                    supabase.table("organizations").upsert([row], on_conflict="id").execute()
+                except Exception:
+                    try:
+                        r2 = {**row, "slug": f"{str(row.get('slug', 'org'))[:40]}-{str(row['id'])[:6]}"}
+                        supabase.table("organizations").upsert([r2], on_conflict="id").execute()
+                    except Exception:
+                        pass
     for batch in _chunks(list(user_rows.values())):
-        supabase.table("users").upsert(batch, on_conflict="id").execute()
+        try:
+            supabase.table("users").upsert(batch, on_conflict="id").execute()
+        except Exception as exc:
+            logger.warning("User batch upsert conflict, falling back to per-row: %s", exc)
+            for row in batch:
+                try:
+                    supabase.table("users").upsert([row], on_conflict="id").execute()
+                except Exception:
+                    pass
     for batch in _chunks(list(member_rows.values())):
-        supabase.table("org_members").upsert(batch, on_conflict="org_id,user_id").execute()
+        try:
+            supabase.table("org_members").upsert(batch, on_conflict="org_id,user_id").execute()
+        except Exception as exc:
+            logger.warning("Member batch upsert conflict, falling back to per-row: %s", exc)
+            for row in batch:
+                try:
+                    supabase.table("org_members").upsert([row], on_conflict="org_id,user_id").execute()
+                except Exception:
+                    pass
