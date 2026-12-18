@@ -1,4 +1,4 @@
-import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261218c";
+import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261218d";
 import { openRazorpayOrder, renderBillingWorkspace } from "/static/client-crm/billing.js?v=20261215c";
 import {
   renderAnalyticsWorkspace,
@@ -10,7 +10,7 @@ import {
   renderKnowledgeWorkspace,
   renderLeadsWorkspace,
   renderTeamWorkspace,
-} from "/static/client-crm/workspace-ops.js?v=20261218c";
+} from "/static/client-crm/workspace-ops.js?v=20261218d";
 
 const statusEl = document.getElementById("crm-status");
 const rolePill = document.getElementById("crm-role-pill");
@@ -816,6 +816,15 @@ async function renderAgentWorkspace() {
           <p class="muted" style="margin:0 0 12px;font-size:13px">Talk directly to <strong>${esc(agent.name || "this agent")}</strong> inside your dashboard — zero page redirects and zero PSTN credits used.</p>
           <div id="agent-inline-livecall"></div>
         </div>
+        <form id="sip-outbound-test-form" class="card">
+          <span class="section-label">LiveKit SIP / Twilio</span>
+          <h3 style="margin:2px 0 6px">Outbound Phone Call (No Sarvam)</h3>
+          <p class="muted">Dial any phone number directly via your configured LiveKit SIP / Twilio trunk (<code>OUTBOUND_TRUNK_ID</code>). Est. 2-min cost: <strong>${esc(est.currency || "INR")} ${esc(est.estimated_total || "7.98")}</strong>.</p>
+          <label class="field"><span>Destination Number</span><input class="input" name="phone" placeholder="+919876543210" required /></label>
+          <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" name="confirmed" required /> <span>I confirm placing a live PSTN call and accept credit usage.</span></label>
+          <button class="btn btn-primary btn-voicely" type="submit">Call via LiveKit SIP</button>
+          <div id="sip-test-status" class="muted" style="margin-top:8px"></div>
+        </form>
         <form id="sarvam-confirmed-test-form" class="card">
           <h3>Sarvam Phone Test Call (Confirmation Required)</h3>
           <p class="muted">Need a live PSTN number? ${assignedNum ? `Using assigned DID <strong>${esc(assignedNum.e164_number)}</strong>.` : `Buy a ₹549 Sarvam number &amp; assign it to go live.`} Est. 2-min cost: <strong>${esc(est.currency || "INR")} ${esc(est.estimated_total || "7.98")}</strong>.</p>
@@ -835,6 +844,28 @@ async function renderAgentWorkspace() {
       tts_voice_id: agent.tts_voice_id,
     });
     document.getElementById("test-buy-number-btn")?.addEventListener("click", () => selectTab("numbers"));
+    document.getElementById("sip-outbound-test-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const box = document.getElementById("sip-test-status");
+      if (box) box.textContent = "Dispatching call via LiveKit SIP…";
+      try {
+        const res = await apiFetch("/api/call/single", {
+          method: "POST",
+          body: JSON.stringify({
+            phone: String(fd.get("phone") || "").trim(),
+            agent_id: selectedAgentId,
+          }),
+        });
+        if (res.status === "ok") {
+          if (box) box.textContent = `Dispatched: ${res.call_id} (room ${res.room})`;
+        } else {
+          if (box) box.textContent = res.message || "Call not dispatched";
+        }
+      } catch (err) {
+        if (box) box.textContent = `Blocked: ${err.message}`;
+      }
+    });
     document.getElementById("sarvam-confirmed-test-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);

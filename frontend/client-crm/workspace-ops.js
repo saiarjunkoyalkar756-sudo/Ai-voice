@@ -184,13 +184,30 @@ export async function renderLeadsWorkspace(contentEl, rerender) {
       details.innerHTML = `
         <div class="card-header-row" style="margin-bottom:10px">
           <div><h3 style="margin:0">${esc(lead.name)}</h3><p class="muted" style="margin:2px 0 0">${esc(lead.phone)} ${lead.email ? `· ${esc(lead.email)}` : ""}</p></div>
-          <span class="tag tag-info">${esc(lead.stage)}</span>
+          <div style="display:flex;gap:8px;align-items:center">
+            ${lead.phone ? `<button type="button" class="btn btn-primary btn-voicely btn-sm" id="call-lead-sip-btn">Call Lead</button>` : ""}
+            <span class="tag tag-info">${esc(lead.stage)}</span>
+          </div>
         </div>
+        <div id="lead-call-status" class="muted" style="margin-bottom:8px;font-size:12.5px"></div>
         <form id="lead-note-form" style="display:flex;gap:8px;margin-bottom:12px">
           <input class="input" name="summary" placeholder="Add call follow-up note…" required />
           <button class="btn btn-primary btn-sm" type="submit">Add Note</button>
         </form>
         ${activities.map((a) => `<div class="card" style="padding:10px;margin-bottom:6px"><strong>${esc(a.activity_type || "note")}</strong> <span class="muted" style="font-size:12px">${esc(a.created_at || "")}</span><p style="margin:4px 0 0">${esc(a.summary)}</p></div>`).join("") || `<p class="muted">No logged activities yet.</p>`}`;
+      document.getElementById("call-lead-sip-btn")?.addEventListener("click", async () => {
+        const st = document.getElementById("lead-call-status");
+        if (st) st.textContent = `Dispatching call to ${lead.phone} via LiveKit SIP…`;
+        try {
+          const res = await apiFetch("/api/call/single", {
+            method: "POST",
+            body: JSON.stringify({ phone: lead.phone }),
+          });
+          if (st) st.textContent = res.status === "ok" ? `Dispatched: ${res.call_id} (room ${res.room})` : (res.message || "Call failed");
+        } catch (err) {
+          if (st) st.textContent = `Blocked: ${err.message}`;
+        }
+      });
       document.getElementById("lead-note-form")?.addEventListener("submit", async (e) => {
         e.preventDefault();
         const summary = new FormData(e.target).get("summary");
