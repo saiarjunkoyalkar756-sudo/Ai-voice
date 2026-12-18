@@ -18,6 +18,23 @@ logger = logging.getLogger("voicely.saas-storage")
 
 
 @lru_cache(maxsize=1)
+def get_supabase_admin_client() -> Client | None:
+    """Return a Supabase service-role client when credentials are configured (for FK/auth mirroring)."""
+    in_pytest = bool(os.environ.get("PYTEST_CURRENT_TEST") or "pytest" in sys.modules)
+    if in_pytest and os.environ.get("VOICELY_ALLOW_SUPABASE_IN_TESTS", "").lower() not in {"1", "true", "yes"}:
+        return None
+    url = (os.environ.get("SUPABASE_URL") or "").strip()
+    key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or os.environ.get("SUPABASE_KEY") or "").strip()
+    if not url or not key:
+        return None
+    try:
+        return create_client(url, key)
+    except Exception:
+        logger.exception("Unable to initialise Supabase admin client")
+        return None
+
+
+@lru_cache(maxsize=1)
 def get_saas_supabase() -> Client | None:
     # Tests use synthetic organization IDs and must never write to a real
     # Supabase project just because the developer's .env is loaded.
@@ -26,16 +43,7 @@ def get_saas_supabase() -> Client | None:
         return None
     if os.environ.get("SAAS_STORAGE_BACKEND", "memory").strip().lower() != "supabase":
         return None
-    url = (os.environ.get("SUPABASE_URL") or "").strip()
-    key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or os.environ.get("SUPABASE_KEY") or "").strip()
-    if not url or not key:
-        logger.warning("SAAS_STORAGE_BACKEND=supabase but Supabase credentials are missing")
-        return None
-    try:
-        return create_client(url, key)
-    except Exception:
-        logger.exception("Unable to initialise SaaS Supabase client")
-        return None
+    return get_supabase_admin_client()
 
 
 def supabase_enabled() -> bool:
@@ -44,6 +52,7 @@ def supabase_enabled() -> bool:
 
 def clear_saas_supabase_cache() -> None:
     get_saas_supabase.cache_clear()
+    get_supabase_admin_client.cache_clear()
 
 
 def rows(result: Any) -> list[dict[str, Any]]:
@@ -64,13 +73,37 @@ def _chunks(items: list[dict[str, Any]], size: int = 250):
         yield items[i : i + size]
 
 
+def ensure_org_in_supabase(org_id: str) -> None:
+    """Ensure an organization exists in Supabase public.organizations before FK-dependent writes (e.g. agents)."""
+    oid = str(org_id or "").strip()
+    if not oid:
+        return
+    supabase = get_supabase_admin_client()
+    if not supabase:
+        return
+    try:
+        from org_store import get_organization
+
+        org = get_organization(oid)
+        row = {
+            "id": oid,
+            "name": (org or {}).get("name", "Workspace"),
+            "slug": (org or {}).get("slug", oid[:8]),
+            "status": (org or {}).get("status", "active"),
+            "metadata": (org or {}).get("metadata") or {},
+        }
+        supabase.table("organizations").upsert([row], on_conflict="id").execute()
+    except Exception as exc:
+        logger.warning("Unable to mirror org %s to Supabase: %s", oid, exc)
+
+
 def sync_orgs_and_users_batch(
     orgs: list[dict[str, Any]],
     users: list[dict[str, Any]],
     memberships: list[dict[str, Any]],
 ) -> None:
     """Bulk-mirror local auth records into Supabase using deduplicated batch upserts."""
-    supabase = get_saas_supabase()
+    supabase = get_supabase_admin_client()
     if not supabase:
         return
 

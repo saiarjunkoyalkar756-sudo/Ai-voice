@@ -1456,6 +1456,8 @@ async def api_create_agent_from_description(request: Request, ctx=Depends(requir
             meta["escalation_rule"] = payload.escalation_rule.strip()
         create_payload.agent.metadata = meta
 
+        from backend.supabase_store import ensure_org_in_supabase
+        ensure_org_in_supabase(str(ctx.org_id or ""))
         config = await agents_db.create_agent(create_payload)
         data = config.model_dump(mode="json")
         data["merged_system_prompt"] = config.merged_system_prompt()
@@ -1481,6 +1483,8 @@ async def api_create_agent(request: Request, ctx=Depends(require_org_roles({"own
     try:
         body = await request.json()
         payload = AgentCreateFull.model_validate(body)
+        from backend.supabase_store import ensure_org_in_supabase
+        ensure_org_in_supabase(str(ctx.org_id or ""))
         config = await agents_db.create_agent(payload)
         data = config.model_dump(mode="json")
         data["merged_system_prompt"] = config.merged_system_prompt()
