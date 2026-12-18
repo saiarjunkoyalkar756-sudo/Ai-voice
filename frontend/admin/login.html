@@ -3,128 +3,169 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Super Admin Sign In — Voicely AI</title>
+  <title>Welcome to Voicely Admin — Super Admin Sign In</title>
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" type="image/png" href="/static/vendor/images/voicely-logo-powered.png?v=20261214" />
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       min-height: 100vh;
-      background: radial-gradient(circle at 20% 20%, rgba(40, 123, 255, 0.2), transparent 45%),
-                  radial-gradient(circle at 80% 15%, rgba(119, 59, 255, 0.18), transparent 45%),
-                  #080D1B;
-      color: #FFFFFF;
+      background: #FFFFFF;
+      color: #080D1B;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 28px 32px;
+    }
+    .top-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: #080D1B;
+      font-weight: 700;
+      font-size: 20px;
+      letter-spacing: -0.02em;
+    }
+    .brand-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      border: 2px solid #080D1B;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 800;
+    }
+    .brand-pill {
+      font-size: 11px;
+      font-weight: 600;
+      color: #64748B;
+      background: #F1F5F9;
+      padding: 2px 8px;
+      border-radius: 999px;
+      letter-spacing: 0.02em;
+    }
+    .center-wrap {
+      flex: 1;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 24px;
+      padding: 32px 0;
     }
-    .admin-auth-card {
+    .admin-auth-box {
       width: 100%;
-      max-width: 420px;
-      background: rgba(15, 23, 42, 0.92);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 16px;
-      padding: 32px 28px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      max-width: 360px;
     }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 11px;
+    h1 {
+      font-size: 28px;
       font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      background: rgba(34, 197, 245, 0.14);
-      color: #22C5F5;
-      border: 1px solid rgba(34, 197, 245, 0.3);
-      margin-bottom: 14px;
+      letter-spacing: -0.02em;
+      text-align: center;
+      color: #080D1B;
+      margin-bottom: 8px;
     }
-    h1 { font-size: 24px; font-weight: 700; margin-bottom: 6px; }
-    .sub { font-size: 13px; color: #94A3B8; margin-bottom: 22px; line-height: 1.5; }
-    label { display: block; font-size: 12px; font-weight: 600; color: #CBD5E1; margin-bottom: 6px; }
+    .sub {
+      font-size: 14px;
+      color: #64748B;
+      text-align: center;
+      margin-bottom: 28px;
+      line-height: 1.5;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 500;
+      color: #334155;
+      margin-bottom: 6px;
+    }
     input {
       width: 100%;
-      padding: 11px 13px;
-      border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      background: #0B1224;
-      color: #FFFFFF;
+      height: 42px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid #E2E8F0;
+      background: #FFFFFF;
+      color: #080D1B;
       font-size: 14px;
       margin-bottom: 14px;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
-    input:focus { outline: none; border-color: #287BFF; box-shadow: 0 0 0 3px rgba(40, 123, 255, 0.25); }
+    input::placeholder { color: #94A3B8; }
+    input:focus {
+      outline: none;
+      border-color: #080D1B;
+      box-shadow: 0 0 0 3px rgba(8, 13, 27, 0.08);
+    }
     .btn-primary {
       width: 100%;
-      padding: 12px 16px;
-      border-radius: 10px;
+      height: 42px;
+      border-radius: 8px;
       border: none;
-      background: linear-gradient(135deg, #287BFF, #773BFF);
+      background: #0F172A;
       color: #FFFFFF;
       font-size: 14px;
       font-weight: 600;
       cursor: pointer;
+      margin-top: 4px;
+      transition: background 0.15s ease;
     }
+    .btn-primary:hover { background: #1E293B; }
     .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
     .err {
       min-height: 18px;
-      font-size: 12px;
-      color: #F87171;
+      font-size: 13px;
+      color: #DC2626;
       margin-top: 12px;
+      text-align: center;
       line-height: 1.4;
     }
-    .divider {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin: 18px 0;
-      color: #64748B;
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-    }
-    .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: rgba(255, 255, 255, 0.1); }
-    #google-btn-wrap { display: flex; justify-content: center; min-height: 44px; }
-    .footer-note {
-      margin-top: 22px;
-      padding-top: 16px;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      font-size: 12px;
-      color: #94A3B8;
+    .bottom-note {
       text-align: center;
+      font-size: 12px;
+      color: #64748B;
+      line-height: 1.6;
     }
-    .footer-note a { color: #22C5F5; text-decoration: none; font-weight: 600; }
+    .bottom-note a {
+      color: #334155;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
   </style>
 </head>
 <body>
-  <main class="admin-auth-card">
-    <div class="badge">Voicely Platform Admin</div>
-    <h1>Super Admin Sign In</h1>
-    <p class="sub">Restricted control plane for <strong>admin.voicelyai.in</strong>. Only authorized superadmin accounts may sign in.</p>
+  <header>
+    <a class="top-brand" href="/login" aria-label="Voicely Admin">
+      <span class="brand-dot">v</span>
+      <span>voicely.</span>
+      <span class="brand-pill">Admin</span>
+    </a>
+  </header>
 
-    <form id="admin-login-form">
-      <label for="admin-email">Admin Email or Username</label>
-      <input id="admin-email" name="email" type="text" autocomplete="username" placeholder="admin@voicelyai.in" required />
+  <main class="center-wrap">
+    <section class="admin-auth-box">
+      <h1>Welcome to Voicely</h1>
+      <p class="sub">Platform administration designed for authorized superadmins</p>
 
-      <label for="admin-password">Password</label>
-      <input id="admin-password" name="password" type="password" autocomplete="current-password" placeholder="Enter password" required />
+      <form id="admin-login-form">
+        <label for="admin-email">Email or Username</label>
+        <input id="admin-email" name="email" type="text" autocomplete="username" placeholder="Type your admin email" required />
 
-      <button class="btn-primary" id="admin-submit" type="submit">Sign In to Admin Console</button>
-      <div class="err" id="admin-error" role="alert"></div>
-    </form>
+        <label for="admin-password">Password</label>
+        <input id="admin-password" name="password" type="password" autocomplete="current-password" placeholder="Type your password" required />
 
-    <div class="divider">or continue with</div>
-    <div id="google-btn-wrap"><div id="g-signin-btn"></div></div>
-
-    <div class="footer-note">
-      Customer workspace user? <a href="https://app.voicelyai.in/login">Go to app.voicelyai.in</a>
-    </div>
+        <button class="btn-primary" id="admin-submit" type="submit">Continue with email</button>
+        <div class="err" id="admin-error" role="alert"></div>
+      </form>
+    </section>
   </main>
+
+  <footer class="bottom-note">
+    <div>Authorized superadmin access only &middot; <a href="https://voicelyai.in/terms">Terms of Use</a> and <a href="https://voicelyai.in/privacy">Privacy Policy</a></div>
+    <div style="margin-top:4px">Customer workspace user? <a href="https://app.voicelyai.in/login">Go to app.voicelyai.in</a></div>
+  </footer>
 
   <script>
     (function () {
@@ -174,7 +215,7 @@
         e.preventDefault();
         errEl.textContent = "";
         submitBtn.disabled = true;
-        submitBtn.textContent = "Verifying superadmin…";
+        submitBtn.textContent = "Verifying…";
         try {
           const email = document.getElementById("admin-email").value.trim();
           const password = document.getElementById("admin-password").value;
@@ -192,46 +233,9 @@
         } catch (err) {
           errEl.textContent = err.message || "Admin sign-in failed";
           submitBtn.disabled = false;
-          submitBtn.textContent = "Sign In to Admin Console";
+          submitBtn.textContent = "Continue with email";
         }
       });
-
-      async function initGoogleAdmin() {
-        try {
-          const cfgRes = await fetch("/api/auth/google/config");
-          const cfg = await cfgRes.json().catch(() => ({}));
-          if (!cfg.configured || !cfg.client_id || !window.google?.accounts?.id) return;
-          window.google.accounts.id.initialize({
-            client_id: cfg.client_id,
-            callback: async (response) => {
-              errEl.textContent = "";
-              try {
-                const res = await fetch("/api/auth/google", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json", "X-Voicely-App": "admin" },
-                  credentials: "include",
-                  body: JSON.stringify({ credential: response.credential, app_context: "admin" }),
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(data.detail || "Google admin sign-in denied");
-                if (!data.is_superadmin) throw new Error("Superadmin access required.");
-                saveAdminSession(data);
-                window.location.replace(targetAdminUrl());
-              } catch (err) {
-                errEl.textContent = err.message || "Google admin sign-in failed";
-              }
-            },
-          });
-          window.google.accounts.id.renderButton(document.getElementById("g-signin-btn"), {
-            theme: "filled_black",
-            size: "large",
-            width: 340,
-            text: "continue_with",
-          });
-        } catch {}
-      }
-
-      window.addEventListener("load", () => setTimeout(initGoogleAdmin, 150));
     })();
   </script>
 </body>

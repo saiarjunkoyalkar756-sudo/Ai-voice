@@ -843,9 +843,14 @@ async def google_auth(request: Request):
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
 
-    ensure_bootstrap()
     from auth import resolve_app_context, set_auth_cookie
     app_context = resolve_app_context(request, data.get("app_context"))
+    if app_context == "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Google sign-in is disabled on Admin Portal. Sign in with your superadmin email and password.",
+        )
+    ensure_bootstrap()
     user = get_user_by_email(email)
     organization = None
     if not user:

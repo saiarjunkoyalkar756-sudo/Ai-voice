@@ -74,10 +74,18 @@ def test_admin_and_customer_cookie_and_host_isolation(monkeypatch):
     assert r_unauth_crm.status_code == 302
     assert "/login?next=" in r_unauth_crm.headers["location"]
 
-    # Dedicated admin login page vs customer login page
+    # Dedicated admin login page vs customer login page (Google Sign-In disabled on admin login)
     r_admin_login_page = client.get("/login", headers={"Host": "admin.voicelyai.in"})
     assert r_admin_login_page.status_code == 200
     assert "Super Admin Sign In" in r_admin_login_page.text
+    assert "accounts.google.com/gsi/client" not in r_admin_login_page.text
+
+    r_admin_google = client.post(
+        "/api/auth/google",
+        json={"credential": "dummy", "app_context": "admin"},
+        headers={"Host": "admin.voicelyai.in"},
+    )
+    assert r_admin_google.status_code in (401, 403, 503)
 
     r_cust_login_page = client.get("/login", headers={"Host": "app.voicelyai.in"})
     assert r_cust_login_page.status_code == 200
