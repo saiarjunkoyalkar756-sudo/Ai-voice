@@ -1,4 +1,4 @@
-import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261218a";
+import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261218b";
 import {
   renderBillingRevenueTab,
   renderOverviewTab,
@@ -7,7 +7,7 @@ import {
   renderSystemSettingsTab,
   renderUsersEnhancedTab,
   renderVoiceAITab,
-} from "/static/admin/admin-ops.js?v=20261218a";
+} from "/static/admin/admin-ops.js?v=20261218b";
 
 const statusEl = document.getElementById("admin-status");
 const rolePill = document.getElementById("admin-role-pill");

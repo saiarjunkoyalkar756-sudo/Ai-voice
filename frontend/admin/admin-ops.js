@@ -1,4 +1,4 @@
-import { apiFetch, esc } from "/static/shared/api.js?v=20261218a";
+import { apiFetch, esc } from "/static/shared/api.js?v=20261218b";
 
 function renderBarChart(items, valueKey, labelKey, color = "#287BFF") {
   const max = Math.max(1, ...items.map((x) => Number(x[valueKey] || 0)));

@@ -1,4 +1,4 @@
-import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261218a";
+import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261218b";
 import { openRazorpayOrder, renderBillingWorkspace } from "/static/client-crm/billing.js?v=20261215c";
 import {
   renderAnalyticsWorkspace,
@@ -10,7 +10,7 @@ import {
   renderKnowledgeWorkspace,
   renderLeadsWorkspace,
   renderTeamWorkspace,
-} from "/static/client-crm/workspace-ops.js?v=20261218a";
+} from "/static/client-crm/workspace-ops.js?v=20261218b";
 
 const statusEl = document.getElementById("crm-status");
 const rolePill = document.getElementById("crm-role-pill");
