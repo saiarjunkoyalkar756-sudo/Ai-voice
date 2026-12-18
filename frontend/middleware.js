@@ -56,12 +56,12 @@ export default function middleware(request) {
     }
     if (path === '/login' || path === '/login.html') {
       return new Response(null, {
-        headers: { 'x-middleware-rewrite': new URL('/admin/login.html', request.url).toString() },
+        headers: { 'x-middleware-rewrite': new URL('/admin/login', request.url).toString() },
       });
     }
     if (path === '/' || path === '/index.html' || path === '/admin' || path === '/admin/') {
       return new Response(null, {
-        headers: { 'x-middleware-rewrite': new URL('/admin/index.html', request.url).toString() },
+        headers: { 'x-middleware-rewrite': new URL('/admin', request.url).toString() },
       });
     }
     return new Response(null, { headers: { 'x-middleware-next': '1' } });
