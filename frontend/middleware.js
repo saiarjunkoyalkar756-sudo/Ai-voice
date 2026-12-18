@@ -112,6 +112,14 @@ export default function middleware(request) {
     }
   }
 
+  // Canonical /crm redirect from marketing host to app.voicelyai.in
+  if (
+    (host === 'voicelyai.in' || host === 'www.voicelyai.in') &&
+    (path === '/crm' || path.startsWith('/crm/'))
+  ) {
+    return Response.redirect(new URL('https://app.voicelyai.in/'), 308);
+  }
+
   // Canonical Framer marketing subpages (overrides static *.html / directory index.html)
   const CANONICAL_SUBPAGES = new Set([
     '/solutions',

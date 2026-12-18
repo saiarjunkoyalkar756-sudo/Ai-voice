@@ -914,10 +914,17 @@
   }
   function targetDashboard() {
     const nextParam = new URLSearchParams(window.location.search).get("next") || "";
+    const host = window.location.hostname.toLowerCase();
+    if (host === "voicelyai.in" || host === "www.voicelyai.in") {
+      if (nextParam.startsWith("/") && !nextParam.startsWith("//") && !nextParam.startsWith("/admin")) {
+        if (nextParam.startsWith("/crm")) return "https://app.voicelyai.in/";
+        return nextParam;
+      }
+      return "https://app.voicelyai.in/";
+    }
     if (nextParam.startsWith("/") && !nextParam.startsWith("//") && !nextParam.startsWith("/admin")) {
       return nextParam;
     }
-    const host = window.location.hostname.toLowerCase();
     if (host.startsWith("app.") || host.startsWith("crm.") || host.startsWith("clients.") || host.startsWith("billing.")) {
       return "/";
     }
