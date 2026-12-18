@@ -194,10 +194,27 @@ def _require_org_admin(ctx: AuthContext, org_id: str) -> None:
         raise HTTPException(status_code=403, detail="Organisation admin access required")
 
 
+def _email_verification_required() -> bool:
+    import os
+
+    return os.environ.get("REQUIRE_EMAIL_VERIFICATION", "false").strip().lower() in {"1", "true", "yes"}
+
+
+def _verification_base_url(request: Request) -> str:
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    if origin.startswith(("http://", "https://")):
+        return origin
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc or "app.voicelyai.in").split(",")[0].strip()
+    return f"{proto}://{host}"
+
+
 @router.post("/auth/register")
 def api_register(body: RegisterBody, request: Request):
     import os
-    from auth import is_admin_host
+    from auth import is_admin_host, create_email_verify_token
+    from org_store import set_user_email_verified
+    from email_service import send_verification_email
 
     if is_admin_host(request) or (body.app_context or "").strip().lower() == "admin":
         raise HTTPException(
@@ -226,6 +243,17 @@ def api_register(body: RegisterBody, request: Request):
                 partner_store.record_referral(body.referral_code, str(org.get("id") or ""))
             except Exception:
                 pass
+        if _email_verification_required():
+            set_user_email_verified(user["id"], False)
+            v_tok = create_email_verify_token(user["id"], user["email"])
+            verify_url = f"{_verification_base_url(request)}/api/auth/verify-email?token={v_tok}"
+            sent = send_verification_email(user["email"], verify_url)
+            return {
+                "verification_required": True,
+                "email_sent": sent,
+                "email": user["email"],
+                "message": "Verification link sent! Check your Gmail/inbox and click the link to activate your account.",
+            }
         token, org_id, role = _issue_token_for_user(user, org.get("id"), scope="customer")
         from backend.auth import session_manager
         refresh_tok = session_manager.issue_refresh_token(user["id"], user["email"], org_id, role, bool(user.get("is_superadmin", False)))
@@ -248,6 +276,48 @@ def api_register(body: RegisterBody, request: Request):
     )
     set_auth_cookie(response, token, request=request, is_admin_scope=False)
     return response
+
+
+@router.get("/auth/verify-email")
+def api_verify_email(token: str, request: Request):
+    """Verify email link clicked from inbox, activate account, and redirect into app."""
+    from fastapi.responses import RedirectResponse
+    from auth import verify_email_verify_token, set_auth_cookie
+    from org_store import get_user_by_id, set_user_email_verified
+
+    info = verify_email_verify_token(token)
+    user = get_user_by_id(info["user_id"])
+    if not user or user.get("email", "").lower() != info["email"]:
+        raise HTTPException(status_code=404, detail="Account not found")
+    set_user_email_verified(user["id"], True)
+    access_tok, _org_id, _role = _issue_token_for_user(user, scope="customer")
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(":")[0].lower()
+    dest = "https://app.voicelyai.in/" if host.endswith("voicelyai.in") else "/crm"
+    resp = RedirectResponse(url=dest, status_code=302)
+    set_auth_cookie(resp, access_tok, request=request, is_admin_scope=False)
+    return resp
+
+
+@router.post("/auth/verify-email/resend")
+def api_resend_verification(body: ForgotPasswordRequestBody, request: Request):
+    """Resend email verification link for an unverified account."""
+    from auth import create_email_verify_token
+    from backend.security import auth_rate_limiter
+    from email_service import send_verification_email
+
+    ensure_bootstrap()
+    email = body.email
+    auth_rate_limiter.check_or_raise(f"verify_resend:{email}", limit=3, window_seconds=120)
+    user = get_user_by_email(email)
+    if not user or user.get("email_verified", True):
+        return {"success": True, "message": "If your account requires verification, a new link has been sent."}
+    v_tok = create_email_verify_token(user["id"], user["email"])
+    verify_url = f"{_verification_base_url(request)}/api/auth/verify-email?token={v_tok}"
+    sent = send_verification_email(user["email"], verify_url)
+    return {
+        "success": sent,
+        "message": "Verification link resent! Please check your inbox and spam folder." if sent else "Email delivery is not configured yet; contact administrator.",
+    }
 
 
 @router.post("/auth/sync-cookie")
@@ -527,6 +597,12 @@ def perform_login(body: LoginBody, *, client_key: str = "global", request: Reque
         raise HTTPException(
             status_code=403,
             detail="Superadmin access required. Customer accounts must sign in at https://app.voicelyai.in.",
+        )
+
+    if _email_verification_required() and not user.get("email_verified", True):
+        raise HTTPException(
+            status_code=403,
+            detail="Please verify your email address using the link sent to your inbox before signing in.",
         )
 
     auth_rate_limiter.clear(f"login:{identifier or client_key}")

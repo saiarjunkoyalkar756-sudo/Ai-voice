@@ -106,6 +106,7 @@ def init_db() -> None:
                 "ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1",
                 "ALTER TABLE users ADD COLUMN admin_notes TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE users ADD COLUMN last_login_at TEXT NULL",
+                "ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1",
             ):
                 try:
                     conn.execute(col_sql)
@@ -144,6 +145,7 @@ def _row_to_user(row: sqlite3.Row, *, include_hash: bool = False) -> dict:
         "is_active": bool(row["is_active"]) if "is_active" in keys else True,
         "admin_notes": row["admin_notes"] if "admin_notes" in keys else "",
         "last_login_at": row["last_login_at"] if "last_login_at" in keys else None,
+        "email_verified": bool(row["email_verified"]) if "email_verified" in keys and row["email_verified"] is not None else True,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -295,6 +297,18 @@ def touch_user_login(user_id: str) -> None:
     now = _utc_now()
     with _conn() as conn:
         conn.execute("UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?", (now, now, user_id))
+
+
+def set_user_email_verified(user_id: str, verified: bool) -> None:
+    """Set email_verified flag for a user."""
+    init_db()
+    now = _utc_now()
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE users SET email_verified = ?, updated_at = ? WHERE id = ?",
+            (1 if verified else 0, now, user_id),
+        )
+        conn.commit()
 
 
 def set_user_active(user_id: str, is_active: bool) -> dict | None:

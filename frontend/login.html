@@ -1318,6 +1318,21 @@
           throw new Error(err.detail || "Registration failed");
         }
         const data = await res.json();
+        if (data.verification_required) {
+          errorEl.style.color = "#059669";
+          errorEl.innerHTML = `${data.message || "Check your email for the verification link."} <button type="button" id="resend-verify-btn" style="background:none;border:none;color:#287BFF;text-decoration:underline;cursor:pointer;font-size:inherit;padding:0;margin-left:6px">Resend link</button>`;
+          submitBtn.disabled = false;
+          submitBtn.textContent = prev;
+          document.getElementById("resend-verify-btn")?.addEventListener("click", async () => {
+            await fetch("/api/auth/verify-email/resend", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email }),
+            }).catch(() => {});
+            errorEl.textContent = "Verification link resent! Please check your inbox.";
+          });
+          return;
+        }
         setAuthToken(data.access_token);
         saveAuthSession(data);
         window.location.replace(targetDashboard(data));

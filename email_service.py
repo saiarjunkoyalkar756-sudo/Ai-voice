@@ -67,6 +67,37 @@ def send_email(to_email: str, subject: str, text_content: str, html_content: str
         return False
 
 
+def is_email_configured() -> bool:
+    """Return True when SMTP credentials are configured for transactional email delivery."""
+    cfg = get_smtp_config()
+    return bool(cfg.get("host") and cfg.get("user") and cfg.get("password"))
+
+
+def send_verification_email(to_email: str, verify_url: str) -> bool:
+    """Send an account email-verification link."""
+    subject = "Verify your email address — Voicely AI"
+    text_content = (
+        "Welcome to Voicely AI!\n\n"
+        "Please verify your email address by opening the link below:\n\n"
+        f"{verify_url}\n\n"
+        "This link expires in 24 hours. If you did not create an account, you can ignore this email.\n"
+    )
+    html_content = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 500px; margin: 0 auto; padding: 32px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px;">
+      <div style="font-size: 20px; font-weight: 800; color: #080D1B; margin-bottom: 12px;">Voicely AI</div>
+      <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 12px;">Verify your email address</h2>
+      <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 24px;">Click the button below to verify your email and activate your Voicely workspace:</p>
+      <div style="text-align: center; margin-bottom: 24px;">
+        <a href="{verify_url}" style="display: inline-block; background: #0F172A; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px; padding: 12px 24px; border-radius: 8px;">Verify Email &amp; Sign In</a>
+      </div>
+      <p style="font-size: 12px; color: #64748b; word-break: break-all;">Or copy this link: {verify_url}</p>
+      <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
+      <p style="font-size: 12px; color: #94a3b8; margin: 0;">This link expires in 24 hours.</p>
+    </div>
+    """
+    return send_email(to_email, subject, text_content, html_content)
+
+
 def send_otp_email(to_email: str, otp_code: str, purpose: str = "Password Reset") -> bool:
     """Send a stylized transactional OTP email."""
     subject = f"{otp_code} is your {purpose} code — Voicely"

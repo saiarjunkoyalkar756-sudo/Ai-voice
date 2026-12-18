@@ -211,3 +211,54 @@ def test_superadmin_logged_into_customer_app_cannot_reuse_customer_token_for_adm
         headers={"Authorization": f"Bearer {cust_scoped_tok}", "Host": "admin.voicelyai.in"},
     )
     assert r_adm.status_code == 403
+
+
+def test_registration_email_verification_link_blocks_unverified_login(monkeypatch):
+    monkeypatch.setenv("DISABLE_AUTH", "false")
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "true")
+    sent_links = []
+    monkeypatch.setattr("email_service.send_verification_email", lambda to, url: sent_links.append((to, url)) or True)
+
+    client = TestClient(app)
+    suffix = uuid.uuid4().hex[:8]
+    email = f"verify_{suffix}@gmail.com"
+    pw = "VerifyPass123!"
+
+    r_reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": pw, "org_name": f"Verify Org {suffix}"},
+        headers={"Host": "app.voicelyai.in"},
+    )
+    assert r_reg.status_code == 200
+    body = r_reg.json()
+    assert body.get("verification_required") is True
+    assert "access_token" not in body
+    assert len(sent_links) == 1
+    verify_url = sent_links[0][1]
+    token = verify_url.split("token=")[-1]
+
+    # Login before clicking verification link must be blocked (403)
+    r_login_before = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": pw, "app_context": "customer"},
+        headers={"Host": "app.voicelyai.in"},
+    )
+    assert r_login_before.status_code == 403
+
+    # Click verification link
+    r_verify = client.get(
+        f"/api/auth/verify-email?token={token}",
+        headers={"Host": "app.voicelyai.in"},
+        follow_redirects=False,
+    )
+    assert r_verify.status_code == 302
+    assert AUTH_COOKIE_NAME in r_verify.cookies
+
+    # Login after verification succeeds
+    r_login_after = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": pw, "app_context": "customer"},
+        headers={"Host": "app.voicelyai.in"},
+    )
+    assert r_login_after.status_code == 200
+

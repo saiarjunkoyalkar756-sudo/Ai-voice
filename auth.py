@@ -326,6 +326,31 @@ def require_auth_media(request: Request, credentials: HTTPAuthorizationCredentia
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 
 
+def create_email_verify_token(user_id: str, email: str) -> str:
+    """Create a 24-hour signed token for verifying a newly registered email address."""
+    expire = datetime.now(timezone.utc) + timedelta(hours=24)
+    return jwt.encode(
+        {"uid": user_id, "sub": email.strip().lower(), "scope": "email_verify", "exp": expire},
+        _jwt_secret(),
+        algorithm=ALGORITHM,
+    )
+
+
+def verify_email_verify_token(token: str) -> dict[str, str]:
+    """Verify an email-verification JWT and return {'user_id', 'email'}."""
+    try:
+        payload = jwt.decode(token, _jwt_secret(), algorithms=[ALGORITHM])
+        if payload.get("scope") != "email_verify":
+            raise HTTPException(status_code=400, detail="Invalid verification token")
+        uid = str(payload.get("uid") or "").strip()
+        email = str(payload.get("sub") or "").strip().lower()
+        if not uid or not email:
+            raise HTTPException(status_code=400, detail="Invalid verification token")
+        return {"user_id": uid, "email": email}
+    except JWTError as exc:
+        raise HTTPException(status_code=400, detail="Verification link is invalid or expired") from exc
+
+
 def create_api_settings_token(username: str) -> str:
     expire = datetime.now(timezone.utc) + timedelta(minutes=API_SETTINGS_TOKEN_MINUTES)
     return jwt.encode(
