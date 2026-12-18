@@ -7,7 +7,17 @@
     }
   }
 
+  function trackPostHog(name, props) {
+    try {
+      if (window.posthog) window.posthog.capture(name, props || {});
+    } catch (e) {}
+  }
+
   window.voicelyTrackDemoSubmit = function (meta) {
+    trackPostHog("demo_request_submitted", {
+      call_volume: (meta && meta.call_volume) || "general",
+      source_path: window.location.pathname
+    });
     trackEvent("generate_lead", {
       event_category: "demo_request",
       use_case: (meta && meta.call_volume) || "general",
@@ -22,6 +32,10 @@
     var text = (target.textContent || "").trim().toLowerCase();
     if (href === "/contact" || text.indexOf("book demo") !== -1 || text.indexOf("book a live demo") !== -1 || text.indexOf("book a free demo") !== -1) {
       trackEvent("book_demo_click", {
+        link_text: (target.textContent || "").trim().slice(0, 64),
+        source_path: window.location.pathname
+      });
+      trackPostHog("book_demo_click", {
         link_text: (target.textContent || "").trim().slice(0, 64),
         source_path: window.location.pathname
       });

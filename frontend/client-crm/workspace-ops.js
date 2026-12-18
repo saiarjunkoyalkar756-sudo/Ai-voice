@@ -1,5 +1,12 @@
 import { apiFetch, esc } from "/static/shared/api.js";
 
+/** Capture a PostHog event; no-ops when PostHog is not loaded and never throws. */
+function trackEvent(name, properties) {
+  try {
+    if (window.posthog) window.posthog.capture(name, properties || {});
+  } catch (e) {}
+}
+
 const LEAD_STATUSES = [
   "new",
   "contacted",
@@ -127,6 +134,11 @@ export async function renderLeadsWorkspace(contentEl, rerender) {
           },
         }),
       });
+      trackEvent("leads_imported", {
+        imported_count: res.imported_count,
+        duplicate_count: res.duplicate_count,
+        error_count: res.error_count,
+      });
       if (box) box.textContent = `Imported ${res.imported_count}, skipped ${res.duplicate_count} dupes, ${res.error_count} errors.`;
       await rerender();
     } catch (err) {
@@ -153,6 +165,7 @@ export async function renderLeadsWorkspace(contentEl, rerender) {
         dnc: fd.get("consent_status") === "revoked",
       }),
     });
+    trackEvent("lead_created", { consent_status: fd.get("consent_status") || "granted" });
     await rerender();
   });
 
@@ -332,6 +345,12 @@ export async function renderCampaignsWorkspace(contentEl, rerender) {
         contacts,
       }),
     });
+    trackEvent("campaign_created", {
+      contact_count: contacts.length,
+      concurrency: Number(fd.get("concurrency") || 1),
+      retry_attempts: Number(fd.get("retry_attempts") || 2),
+      voicemail_behavior: fd.get("voicemail_behavior") || "hangup",
+    });
     await rerender();
   });
 
@@ -349,6 +368,7 @@ export async function renderCampaignsWorkspace(contentEl, rerender) {
           method: "PATCH",
           body: JSON.stringify({ status: btn.dataset.next, validate_first: btn.dataset.next === "running" }),
         });
+        trackEvent("campaign_status_changed", { new_status: btn.dataset.next });
         await rerender();
       } catch (err) {
         if (msgBox) msgBox.textContent = err.message;
@@ -435,6 +455,7 @@ export async function renderKnowledgeWorkspace(contentEl, rerender) {
         content_base64: uploadedBase64,
       }),
     });
+    trackEvent("knowledge_document_added", { source_type: fd.get("source_type") || "upload" });
     await rerender();
   });
 
@@ -445,6 +466,7 @@ export async function renderKnowledgeWorkspace(contentEl, rerender) {
       method: "POST",
       body: JSON.stringify({ url: fd.get("url"), title: fd.get("title") || "" }),
     });
+    trackEvent("knowledge_document_added", { source_type: "url" });
     await rerender();
   });
 
@@ -596,6 +618,7 @@ export async function renderTeamWorkspace(contentEl, me, rerender) {
           role: fd.get("role") || "member",
         }),
       });
+      trackEvent("team_member_invited", { role: fd.get("role") || "member" });
       await rerender();
     } catch (err) {
       const msg = document.getElementById("team-msg");
@@ -670,6 +693,7 @@ export async function renderDevelopersWorkspace(contentEl, currentOrgId, rerende
       method: "POST",
       body: JSON.stringify({ name: fd.get("name"), expires_in_days: Number(fd.get("expires_in_days") || 90), scopes }),
     });
+    trackEvent("api_key_created", { scopes, expires_in_days: Number(fd.get("expires_in_days") || 90) });
     await rerender();
     const banner = document.getElementById("new-key-banner");
     if (banner && res.api_key?.api_key) {

@@ -3,9 +3,33 @@ export function getToken() {
   return localStorage.getItem("voicely-auth-token") || "";
 }
 
+/** Identify the signed-in user in PostHog (stable user_id as distinct id; email etc. as person properties). */
+export function identifyPostHogUser(me) {
+  const ph = window.posthog;
+  if (!ph || !me || !me.user_id) return;
+  const distinctId = String(me.user_id);
+  if (typeof ph.get_distinct_id === "function" && ph.get_distinct_id() === distinctId) return;
+  ph.identify(distinctId, {
+    email: me.email,
+    role: me.role,
+    org_id: me.org_id,
+    org_name: me.org_name,
+    is_superadmin: me.is_superadmin,
+  });
+}
+
+function resetPostHogUser() {
+  const ph = window.posthog;
+  if (!ph || typeof ph.get_property !== "function") return;
+  if (ph.get_property("$user_state") === "identified") ph.reset();
+}
+
 export function setToken(token) {
   if (token) localStorage.setItem("voicely-auth-token", token);
-  else localStorage.removeItem("voicely-auth-token");
+  else {
+    localStorage.removeItem("voicely-auth-token");
+    resetPostHogUser();
+  }
 }
 
 export async function apiFetch(path, options = {}) {

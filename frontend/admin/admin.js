@@ -1,4 +1,4 @@
-import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261215e";
+import { apiFetch, esc, setToken, identifyPostHogUser } from "/static/shared/api.js?v=20261215e";
 
 const statusEl = document.getElementById("admin-status");
 const rolePill = document.getElementById("admin-role-pill");
@@ -582,6 +582,7 @@ async function renderGovernance() {
 async function render() {
   try {
     const me = await apiFetch("/api/auth/me");
+    identifyPostHogUser(me);
     if (!me.is_superadmin) {
       window.location.replace("/crm");
       return;

@@ -113,6 +113,7 @@ function dispatchCall(e) {
   })
   .then(res => res.json())
   .then(data => {
+    if (window.posthog) window.posthog.capture('demo_call_requested', { source_path: window.location.pathname });
     alert.style.display = 'block';
     alert.innerHTML = '🎉 Call request registered! Rahul is dispatching to <strong>+91 ' + phone + '</strong>. Keep your phone handy!';
     btn.innerText = 'Call Queued Successfully';
