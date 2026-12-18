@@ -10,6 +10,8 @@ export const config = {
     '/crm/:path*',
     '/client-crm',
     '/client-crm/:path*',
+    '/solutions',
+    '/solutions/',
     '/middleware.js',
   ],
 };
@@ -92,6 +94,16 @@ export default function middleware(request) {
         headers: { 'x-middleware-rewrite': new URL(target, request.url).toString() },
       });
     }
+  }
+
+  // Canonical /solutions routing on marketing host (overrides static frontend/solutions/index.html)
+  if (path === '/solutions/') {
+    return Response.redirect(new URL('/solutions', request.url), 308);
+  }
+  if (path === '/solutions') {
+    return new Response(null, {
+      headers: { 'x-middleware-rewrite': new URL('/subpages/solutions', request.url).toString() },
+    });
   }
 
   return new Response(null, { headers: { 'x-middleware-next': '1' } });
