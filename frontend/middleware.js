@@ -12,6 +12,22 @@ export const config = {
     '/client-crm/:path*',
     '/solutions',
     '/solutions/',
+    '/pricing',
+    '/pricing/',
+    '/security',
+    '/security/',
+    '/blog',
+    '/blog/',
+    '/about',
+    '/about/',
+    '/contact',
+    '/contact/',
+    '/customers',
+    '/customers/',
+    '/privacy',
+    '/privacy/',
+    '/terms',
+    '/terms/',
     '/middleware.js',
   ],
 };
@@ -96,13 +112,25 @@ export default function middleware(request) {
     }
   }
 
-  // Canonical /solutions routing on marketing host (overrides static frontend/solutions/index.html)
-  if (path === '/solutions/') {
-    return Response.redirect(new URL('/solutions', request.url), 308);
-  }
-  if (path === '/solutions') {
+  // Canonical Framer marketing subpages (overrides static *.html / directory index.html)
+  const CANONICAL_SUBPAGES = new Set([
+    '/solutions',
+    '/pricing',
+    '/security',
+    '/blog',
+    '/about',
+    '/contact',
+    '/customers',
+    '/privacy',
+    '/terms',
+  ]);
+  const noSlash = path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
+  if (CANONICAL_SUBPAGES.has(noSlash)) {
+    if (path !== noSlash) {
+      return Response.redirect(new URL(noSlash, request.url), 308);
+    }
     return new Response(null, {
-      headers: { 'x-middleware-rewrite': new URL('/subpages/solutions', request.url).toString() },
+      headers: { 'x-middleware-rewrite': new URL(`/subpages${noSlash}`, request.url).toString() },
     });
   }
 
