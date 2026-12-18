@@ -226,6 +226,7 @@ router = APIRouter(prefix="/api/v2/auth", tags=["auth-v2"])
 
 class RefreshBody(BaseModel):
     refresh_token: str
+    app_context: str | None = None
 
 
 class RevokeBody(BaseModel):
@@ -241,9 +242,24 @@ class CreateApiKeyBody(BaseModel):
 
 @router.post("/refresh")
 async def refresh_session(body: RefreshBody, request: Request):
+    from auth import resolve_app_context, create_access_token
+
+    app_context = resolve_app_context(request, body.app_context)
     access, new_refresh = session_manager.rotate_refresh_token(body.refresh_token)
+    decoded = decode_token_payload(access)
+    if app_context == "admin" and not decoded.get("sa"):
+        raise HTTPException(status_code=403, detail="Superadmin access required for Admin Portal.")
+    if app_context in {"admin", "customer"}:
+        access = create_access_token(
+            decoded["sub"],
+            user_id=decoded.get("uid"),
+            org_id=decoded.get("oid"),
+            role=decoded.get("role") or "member",
+            is_superadmin=bool(decoded.get("sa")),
+            scope=app_context,
+        )
     resp = JSONResponse({"access_token": access, "refresh_token": new_refresh, "token_type": "bearer"})
-    set_auth_cookie(resp, access, request=request)
+    set_auth_cookie(resp, access, request=request, is_admin_scope=(app_context == "admin"))
     return resp
 
 

@@ -1,15 +1,39 @@
-/** Shared API client for Voicely Admin & Client CRM workspaces. */
+/** Shared API client for Voicely Admin & Client CRM workspaces with strict surface isolation. */
+export function isAdminSurface() {
+  if (typeof window === "undefined") return false;
+  const host = (window.location.hostname || "").toLowerCase();
+  const path = window.location.pathname || "";
+  return host.startsWith("admin.") || path === "/admin" || path.startsWith("/admin/");
+}
+
+export function getAppContext() {
+  return isAdminSurface() ? "admin" : "customer";
+}
+
+function tokenStorageKey() {
+  return isAdminSurface() ? "voicely-admin-auth-token" : "voicely-auth-token";
+}
+
+function refreshStorageKey() {
+  return isAdminSurface() ? "voicely-admin-refresh-token" : "voicely-refresh-token";
+}
+
 export function getToken() {
-  return localStorage.getItem("voicely-auth-token") || "";
+  return localStorage.getItem(tokenStorageKey()) || "";
 }
 
 export function setToken(token) {
-  if (token) localStorage.setItem("voicely-auth-token", token);
-  else localStorage.removeItem("voicely-auth-token");
+  const key = tokenStorageKey();
+  if (token) localStorage.setItem(key, token);
+  else {
+    localStorage.removeItem(key);
+    localStorage.removeItem(refreshStorageKey());
+  }
 }
 
 export async function apiFetch(path, options = {}) {
   const headers = { ...(options.headers || {}) };
+  headers["X-Voicely-App"] = getAppContext();
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   if (options.body && !(options.body instanceof FormData) && !headers["Content-Type"]) {
@@ -28,22 +52,23 @@ export async function apiFetch(path, options = {}) {
     clearTimeout(timeout);
   }
   if (resp.status === 401) {
-    const refreshToken = localStorage.getItem("voicely-refresh-token");
+    const rKey = refreshStorageKey();
+    const refreshToken = localStorage.getItem(rKey);
     if (refreshToken) {
       const r2 = await fetch("/api/v2/auth/refresh", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Voicely-App": getAppContext() },
         credentials: "include",
-        body: JSON.stringify({ refresh_token: refreshToken }),
+        body: JSON.stringify({ refresh_token: refreshToken, app_context: getAppContext() }),
       });
       if (r2.ok) {
         const tok = await r2.json();
         setToken(tok.access_token);
-        if (tok.refresh_token) localStorage.setItem("voicely-refresh-token", tok.refresh_token);
+        if (tok.refresh_token) localStorage.setItem(rKey, tok.refresh_token);
         headers.Authorization = `Bearer ${tok.access_token}`;
         resp = await fetch(path, { ...options, headers, credentials: "include", signal: options.signal || controller.signal });
       } else {
-        localStorage.removeItem("voicely-refresh-token");
+        localStorage.removeItem(rKey);
       }
     }
   }

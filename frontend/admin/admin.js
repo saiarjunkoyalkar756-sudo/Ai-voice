@@ -30,8 +30,8 @@ function initChrome() {
   document.getElementById("logout-btn")?.addEventListener("click", async () => {
     try { await apiFetch("/api/auth/logout", { method: "POST" }); } catch (e) {}
     setToken("");
-    localStorage.removeItem("voicely-refresh-token");
-    window.location.href = "/login";
+    const adminLoginUrl = window.location.hostname.startsWith("admin.") ? "/login" : "/admin/login.html";
+    window.location.href = adminLoginUrl;
   });
   document.getElementById("v2-global-search")?.addEventListener("input", (ev) => {
     const q = String(ev.target.value || "").toLowerCase().trim();
@@ -596,10 +596,28 @@ async function renderGovernance() {
 }
 
 async function render() {
+  const adminLoginUrl = window.location.hostname.startsWith("admin.") ? "/login" : "/admin/login.html";
   try {
     const me = await apiFetch("/api/auth/me");
     if (!me.is_superadmin) {
-      window.location.replace("/crm");
+      document.getElementById("auth-gate-style")?.remove();
+      setToken("");
+      if (statusEl) statusEl.textContent = me.email || "Unauthorized";
+      if (rolePill) rolePill.textContent = "Access Denied";
+      contentEl.innerHTML = `
+        <div class="card" style="max-width:560px;margin:24px auto">
+          <h3>403 — Superadmin Access Required</h3>
+          <p class="muted" style="margin:8px 0 16px">Signed in as <strong>${esc(me.email || "customer")}</strong>, which does not have platform superadmin privileges. Customer workspaces live on <strong>app.voicelyai.in</strong>.</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <button class="btn btn-primary btn-voicely" id="admin-switch-btn">Sign Out &amp; Sign In as Superadmin</button>
+            <a class="btn btn-secondary" href="https://app.voicelyai.in/">Go to Customer App</a>
+          </div>
+        </div>`;
+      document.getElementById("admin-switch-btn")?.addEventListener("click", async () => {
+        try { await apiFetch("/api/auth/logout", { method: "POST" }); } catch (e) {}
+        setToken("");
+        window.location.replace(adminLoginUrl);
+      });
       return;
     }
     document.getElementById("auth-gate-style")?.remove();
@@ -623,12 +641,12 @@ async function render() {
     if (err.status === 401 || err.status === 403 || /not authenticated|unauthorized|invalid.*token|expired/i.test(err.message || "")) {
       setToken("");
       const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
-      window.location.replace(`/login?next=${nextUrl}`);
+      window.location.replace(`${adminLoginUrl}?next=${nextUrl}`);
       return;
     }
     document.getElementById("auth-gate-style")?.remove();
     statusEl.textContent = "Signed out";
-    contentEl.innerHTML = `<div class="card"><h3>Sign-in required</h3><p class="muted">${esc(err.message)}</p><a class="btn btn-primary btn-voicely" href="/login">Sign in</a></div>`;
+    contentEl.innerHTML = `<div class="card"><h3>Sign-in required</h3><p class="muted">${esc(err.message)}</p><a class="btn btn-primary btn-voicely" href="${adminLoginUrl}">Sign in</a></div>`;
   }
 }
 

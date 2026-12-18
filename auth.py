@@ -17,10 +17,50 @@ TOKEN_EXPIRE_HOURS = 24
 API_SETTINGS_TOKEN_MINUTES = 60
 
 AUTH_COOKIE_NAME = "voicely_auth"
+AUTH_ADMIN_COOKIE_NAME = "voicely_admin_auth"
 
 
-def auth_cookie_domain(request: Request | None = None) -> str | None:
-    """Return optional cross-subdomain session cookie domain (e.g. '.voicelyai.in') when host matches."""
+def is_admin_host(request: Request | None) -> bool:
+    """Return True when the request targets the Admin Portal host or explicitly declares X-Voicely-App: admin."""
+    if request is None:
+        return False
+    app_hdr = (request.headers.get("x-voicely-app") or "").strip().lower()
+    if app_hdr == "admin":
+        return True
+    if app_hdr == "customer":
+        return False
+    host = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or request.url.hostname
+        or ""
+    ).split(":", 1)[0].strip().lower()
+    return host.startswith("admin.")
+
+
+def resolve_app_context(request: Request | None, explicit: str | None = None) -> str:
+    """Resolve whether the request belongs to 'admin', 'customer', or 'default'."""
+    val = (explicit or "").strip().lower()
+    if val in {"admin", "customer"}:
+        return val
+    if is_admin_host(request):
+        return "admin"
+    if request is not None:
+        host = (
+            request.headers.get("x-forwarded-host")
+            or request.headers.get("host")
+            or request.url.hostname
+            or ""
+        ).split(":", 1)[0].strip().lower()
+        if host.startswith(("app.", "crm.", "clients.", "billing.")):
+            return "customer"
+    return "default"
+
+
+def auth_cookie_domain(request: Request | None = None, *, is_admin_scope: bool = False) -> str | None:
+    """Return optional cross-subdomain session cookie domain for customer hosts; admin cookies are always host-only."""
+    if is_admin_scope or is_admin_host(request):
+        return None
     val = os.environ.get("AUTH_COOKIE_DOMAIN", "").strip()
     if not val:
         return None
@@ -44,10 +84,18 @@ def _is_secure_cookie(request: Request | None = None) -> bool:
     return is_prod
 
 
-def set_auth_cookie(response: Any, token: str, request: Request | None = None) -> None:
-    """Attach a hardened session cookie consistently across auth endpoints."""
+def set_auth_cookie(
+    response: Any,
+    token: str,
+    request: Request | None = None,
+    *,
+    is_admin_scope: bool | None = None,
+) -> None:
+    """Attach a hardened session cookie scoped strictly to either Admin (host-only) or Customer."""
+    admin_mode = is_admin_host(request) if is_admin_scope is None else bool(is_admin_scope)
+    cookie_name = AUTH_ADMIN_COOKIE_NAME if admin_mode else AUTH_COOKIE_NAME
     kwargs: dict[str, Any] = {
-        "key": AUTH_COOKIE_NAME,
+        "key": cookie_name,
         "value": token,
         "httponly": True,
         "secure": _is_secure_cookie(request),
@@ -55,16 +103,25 @@ def set_auth_cookie(response: Any, token: str, request: Request | None = None) -
         "max_age": TOKEN_EXPIRE_HOURS * 3600,
         "path": "/",
     }
-    domain = auth_cookie_domain(request)
+    domain = auth_cookie_domain(request, is_admin_scope=admin_mode)
     if domain:
         kwargs["domain"] = domain
     response.set_cookie(**kwargs)
 
 
-def clear_auth_cookie(response: Any, request: Request | None = None) -> None:
-    """Delete session cookie for both host-only and configured cross-subdomain scope."""
+def clear_auth_cookie(
+    response: Any,
+    request: Request | None = None,
+    *,
+    is_admin_scope: bool | None = None,
+) -> None:
+    """Delete session cookie for the active application scope (admin vs customer)."""
+    admin_mode = is_admin_host(request) if is_admin_scope is None else bool(is_admin_scope)
+    if admin_mode:
+        response.delete_cookie(key=AUTH_ADMIN_COOKIE_NAME, path="/")
+        return
     response.delete_cookie(key=AUTH_COOKIE_NAME, path="/")
-    domain = auth_cookie_domain(request)
+    domain = auth_cookie_domain(request, is_admin_scope=False)
     if domain:
         response.delete_cookie(key=AUTH_COOKIE_NAME, path="/", domain=domain)
 
@@ -96,6 +153,7 @@ def create_access_token(
     is_superadmin: bool = False,
     impersonated_by: str | None = None,
     expires_minutes: int | None = None,
+    scope: str | None = None,
 ) -> str:
     now = datetime.now(timezone.utc)
     delta = timedelta(minutes=expires_minutes) if expires_minutes else timedelta(hours=TOKEN_EXPIRE_HOURS)
@@ -116,6 +174,8 @@ def create_access_token(
         payload["sa"] = True
     if impersonated_by:
         payload["imp_by"] = impersonated_by
+    if scope:
+        payload["scope"] = scope
     return jwt.encode(payload, _jwt_secret(), algorithm=ALGORITHM)
 
 
@@ -151,6 +211,7 @@ def payload_to_auth_context(payload: dict[str, Any]) -> AuthContext:
         org_id=payload.get("oid"),
         role=payload.get("role") or "member",
         is_superadmin=bool(payload.get("sa")),
+        scope=payload.get("scope"),
     )
 
 
@@ -173,7 +234,8 @@ def _token_from_request(
     auth_header = request.headers.get("Authorization", "").strip()
     if auth_header.lower().startswith("bearer "):
         return auth_header[7:].strip()
-    cookie_token = request.cookies.get(AUTH_COOKIE_NAME, "").strip()
+    cookie_name = AUTH_ADMIN_COOKIE_NAME if is_admin_host(request) else AUTH_COOKIE_NAME
+    cookie_token = request.cookies.get(cookie_name, "").strip()
     if cookie_token:
         return cookie_token
     return None
@@ -221,9 +283,9 @@ def require_superadmin(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(bearer),
 ) -> AuthContext:
-    """Require is_superadmin=True; raises 403 otherwise."""
+    """Require is_superadmin=True and reject customer-scoped sessions; raises 403 otherwise."""
     ctx = get_auth_context_from_request(request, credentials)
-    if not ctx.is_superadmin:
+    if not ctx.is_superadmin or ctx.scope == "customer":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Superadmin access required",
@@ -255,7 +317,8 @@ def require_auth_media(request: Request, credentials: HTTPAuthorizationCredentia
         ctx = payload_to_auth_context(decode_token_payload(credentials.credentials))
         set_request_org(ctx.org_id)
         return ctx.email
-    token = request.query_params.get("token", "").strip() or request.cookies.get(AUTH_COOKIE_NAME, "").strip()
+    cookie_name = AUTH_ADMIN_COOKIE_NAME if is_admin_host(request) else AUTH_COOKIE_NAME
+    token = request.query_params.get("token", "").strip() or request.cookies.get(cookie_name, "").strip()
     if token:
         ctx = payload_to_auth_context(decode_token_payload(token))
         set_request_org(ctx.org_id)

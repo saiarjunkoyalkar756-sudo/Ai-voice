@@ -176,7 +176,11 @@ def _is_public_path(path: str) -> bool:
 
 
 def _has_valid_session(request: Request) -> bool:
-    token = request.cookies.get(AUTH_COOKIE_NAME, "").strip()
+    from auth import AUTH_ADMIN_COOKIE_NAME, decode_token_payload, is_admin_host
+
+    admin_mode = is_admin_host(request)
+    cookie_name = AUTH_ADMIN_COOKIE_NAME if admin_mode else AUTH_COOKIE_NAME
+    token = request.cookies.get(cookie_name, "").strip()
     if not token:
         auth_header = request.headers.get("Authorization", "")
         if auth_header.lower().startswith("bearer "):
@@ -184,7 +188,9 @@ def _has_valid_session(request: Request) -> bool:
     if not token:
         return False
     try:
-        _decode_access_token(token)
+        payload = decode_token_payload(token)
+        if admin_mode and (not payload.get("sa") or payload.get("scope") == "customer"):
+            return False
         return True
     except HTTPException:
         return False
@@ -751,6 +757,7 @@ async def _bootstrap_tenancy():
 @app.post("/api/auth/login")
 async def login(request: Request):
     from org_routes import LoginBody, perform_login
+    from auth import resolve_app_context, set_auth_cookie
 
     data = await request.json()
     body = LoginBody(
@@ -759,12 +766,12 @@ async def login(request: Request):
         password=data.get("password", ""),
         org_id=data.get("org_id"),
         org_code=data.get("org_code"),
+        app_context=data.get("app_context"),
     )
-    payload = perform_login(body)
+    app_context = resolve_app_context(request, body.app_context)
+    payload = perform_login(body, client_key=request.client.host if request.client else "unknown", request=request)
     response = JSONResponse(payload)
-    from auth import set_auth_cookie
-
-    set_auth_cookie(response, payload["access_token"])
+    set_auth_cookie(response, payload["access_token"], request=request, is_admin_scope=(app_context == "admin"))
     return response
 
 
@@ -783,7 +790,7 @@ async def logout(request: Request):
         except Exception:
             pass
     response = JSONResponse({"success": True})
-    clear_auth_cookie(response)
+    clear_auth_cookie(response, request=request)
     return response
 
 
@@ -837,9 +844,13 @@ async def google_auth(request: Request):
         raise HTTPException(status_code=401, detail=str(exc)) from exc
 
     ensure_bootstrap()
+    from auth import resolve_app_context, set_auth_cookie
+    app_context = resolve_app_context(request, data.get("app_context"))
     user = get_user_by_email(email)
     organization = None
     if not user:
+        if app_context == "admin":
+            raise HTTPException(status_code=403, detail="Superadmin access required. Customer accounts must sign in at https://app.voicelyai.in.")
         if os.environ.get("ALLOW_PUBLIC_REGISTRATION", "true").lower() not in {"1", "true", "yes"}:
             raise HTTPException(status_code=403, detail="Google account is not provisioned. Contact your administrator.")
         display_name = str(claims.get("name") or email.split("@", 1)[0])[:120]
@@ -856,7 +867,10 @@ async def google_auth(request: Request):
                 raise
     if not user.get("is_active", True):
         raise HTTPException(status_code=403, detail="Account is suspended. Contact your administrator.")
-    token, org_id, role = _issue_token_for_user(user, None)
+    if app_context == "admin" and not user.get("is_superadmin", False):
+        raise HTTPException(status_code=403, detail="Superadmin access required. Customer accounts must sign in at https://app.voicelyai.in.")
+    scope = app_context if app_context in {"admin", "customer"} else None
+    token, org_id, role = _issue_token_for_user(user, None, scope=scope)
     from backend.auth import session_manager
     refresh_tok = session_manager.issue_refresh_token(user["id"], user["email"], org_id, role, bool(user.get("is_superadmin", False)))
     if organization is None:
@@ -864,15 +878,15 @@ async def google_auth(request: Request):
         organization = get_organization(org_id)
     payload = {"access_token": token, "refresh_token": refresh_tok, "token_type": "bearer", "email": user["email"], "user_id": user["id"], "org_id": org_id, "role": role, "is_superadmin": user.get("is_superadmin", False), "organization": organization}
     response = JSONResponse(payload)
-    from auth import set_auth_cookie
-
-    set_auth_cookie(response, token, request=request)
+    set_auth_cookie(response, token, request=request, is_admin_scope=(app_context == "admin"))
     return response
 
 
 @app.get("/login", response_class=HTMLResponse)
-async def get_login_page():
-    login_html = os.path.join(FRONTEND_DIR, "login.html")
+async def get_login_page(request: Request):
+    from auth import is_admin_host
+    target = "admin/login.html" if is_admin_host(request) else "login.html"
+    login_html = os.path.join(FRONTEND_DIR, target)
     if os.path.exists(login_html):
         with open(login_html, "r", encoding="utf-8") as f:
             return HTMLResponse(
@@ -3934,6 +3948,9 @@ async def custom_http_exception_handler(request: Request, exc: StarletteHTTPExce
 
 @app.get("/admin", response_class=HTMLResponse)
 async def get_admin_console(request: Request):
+    from auth import resolve_app_context
+    if resolve_app_context(request) == "customer":
+        raise HTTPException(status_code=403, detail="Admin Portal is only accessible at https://admin.voicelyai.in")
     if is_auth_enabled() and not _has_valid_session(request):
         from urllib.parse import quote
         nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
@@ -3946,6 +3963,9 @@ async def get_admin_console(request: Request):
 
 @app.get("/crm", response_class=HTMLResponse)
 async def get_client_crm(request: Request):
+    from auth import is_admin_host
+    if is_admin_host(request):
+        return RedirectResponse(url="/", status_code=307)
     if is_auth_enabled() and not _has_valid_session(request):
         from urllib.parse import quote
         nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")

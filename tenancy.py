@@ -23,6 +23,7 @@ class AuthContext:
     org_id: str | None
     role: str
     is_superadmin: bool = False
+    scope: str | None = None
 
     @property
     def username(self) -> str:

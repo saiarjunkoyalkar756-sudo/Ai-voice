@@ -50,6 +50,7 @@ class LoginBody(BaseModel):
     password: str
     org_id: str | None = None
     org_code: str | None = None
+    app_context: str | None = None
 
 
 class RegisterBody(BaseModel):
@@ -58,6 +59,7 @@ class RegisterBody(BaseModel):
     display_name: str = ""
     org_name: str | None = None
     referral_code: str | None = None
+    app_context: str | None = None
 
     @field_validator("email")
     @classmethod
@@ -129,7 +131,12 @@ def _login_identifier(body: LoginBody) -> str:
     return raw.lower()
 
 
-def _issue_token_for_user(user: dict, org_id: str | None = None) -> tuple[str, str, str]:
+def _issue_token_for_user(
+    user: dict,
+    org_id: str | None = None,
+    *,
+    scope: str | None = None,
+) -> tuple[str, str, str]:
     resolved_org_id, role = resolve_auth_org(
         user["id"],
         org_id,
@@ -141,6 +148,7 @@ def _issue_token_for_user(user: dict, org_id: str | None = None) -> tuple[str, s
         org_id=resolved_org_id,
         role=role,
         is_superadmin=user.get("is_superadmin", False),
+        scope=scope,
     )
     return token, resolved_org_id, role
 
@@ -189,6 +197,13 @@ def _require_org_admin(ctx: AuthContext, org_id: str) -> None:
 @router.post("/auth/register")
 def api_register(body: RegisterBody, request: Request):
     import os
+    from auth import is_admin_host
+
+    if is_admin_host(request) or (body.app_context or "").strip().lower() == "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Public registration is disabled on Admin Portal.",
+        )
     # Self-service SaaS registration is enabled unless explicitly disabled
     allow_reg = os.getenv("ALLOW_PUBLIC_REGISTRATION", "true").lower() in ("true", "1", "yes")
     if not allow_reg:
@@ -211,7 +226,7 @@ def api_register(body: RegisterBody, request: Request):
                 partner_store.record_referral(body.referral_code, str(org.get("id") or ""))
             except Exception:
                 pass
-        token, org_id, role = _issue_token_for_user(user, org.get("id"))
+        token, org_id, role = _issue_token_for_user(user, org.get("id"), scope="customer")
         from backend.auth import session_manager
         refresh_tok = session_manager.issue_refresh_token(user["id"], user["email"], org_id, role, bool(user.get("is_superadmin", False)))
     except ValueError as exc:
@@ -231,21 +246,26 @@ def api_register(body: RegisterBody, request: Request):
             "role": role,
         }
     )
-    set_auth_cookie(response, token, request=request)
+    set_auth_cookie(response, token, request=request, is_admin_scope=False)
     return response
 
 
 @router.post("/auth/sync-cookie")
 def api_sync_cookie(request: Request, ctx: AuthContext = Depends(require_auth_context)):
-    """Synchronize voicely_auth cookie from a valid Bearer token to prevent cookie/localStorage split-brain."""
+    """Synchronize the scoped auth cookie from a valid Bearer token."""
     from fastapi.responses import JSONResponse
-    from auth import AUTH_COOKIE_NAME, set_auth_cookie
+    from auth import AUTH_ADMIN_COOKIE_NAME, AUTH_COOKIE_NAME, resolve_app_context, set_auth_cookie
 
+    app_context = resolve_app_context(request)
+    if app_context == "admin" and (not ctx.is_superadmin or ctx.scope == "customer"):
+        raise HTTPException(status_code=403, detail="Superadmin access required for Admin Portal.")
+    admin_mode = app_context == "admin"
+    cookie_name = AUTH_ADMIN_COOKIE_NAME if admin_mode else AUTH_COOKIE_NAME
     auth_header = request.headers.get("Authorization", "")
-    token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else request.cookies.get(AUTH_COOKIE_NAME, "").strip()
-    resp = JSONResponse({"synced": True, "user_id": ctx.user_id, "org_id": ctx.org_id})
+    token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else request.cookies.get(cookie_name, "").strip()
+    resp = JSONResponse({"synced": True, "user_id": ctx.user_id, "org_id": ctx.org_id, "app_context": app_context})
     if token:
-        set_auth_cookie(resp, token, request=request)
+        set_auth_cookie(resp, token, request=request, is_admin_scope=admin_mode)
     return resp
 
 
@@ -481,12 +501,14 @@ def api_remove_member(
     return {"success": True}
 
 
-def perform_login(body: LoginBody, *, client_key: str = "global") -> dict:
-    """Shared login logic for ui_server route with brute-force rate limiting."""
+def perform_login(body: LoginBody, *, client_key: str = "global", request: Request | None = None) -> dict:
+    """Shared login logic for ui_server route with brute-force rate limiting and app-context enforcement."""
+    from auth import resolve_app_context
     from backend.security import auth_rate_limiter
     from backend.auth import session_manager
 
     ensure_bootstrap()
+    app_context = resolve_app_context(request, getattr(body, "app_context", None))
     identifier = _login_identifier(body)
     password = body.password
     auth_rate_limiter.check_or_raise(f"login:{identifier or client_key}", limit=10, window_seconds=60)
@@ -501,6 +523,12 @@ def perform_login(body: LoginBody, *, client_key: str = "global") -> dict:
         if not user:
             raise HTTPException(status_code=401, detail="Invalid credentials")
 
+    if app_context == "admin" and not user.get("is_superadmin", False):
+        raise HTTPException(
+            status_code=403,
+            detail="Superadmin access required. Customer accounts must sign in at https://app.voicelyai.in.",
+        )
+
     auth_rate_limiter.clear(f"login:{identifier or client_key}")
     org_id = body.org_id
     if body.org_code and not org_id:
@@ -509,8 +537,9 @@ def perform_login(body: LoginBody, *, client_key: str = "global") -> dict:
             raise HTTPException(status_code=401, detail="Invalid organisation code")
         org_id = org["id"]
 
+    scope = app_context if app_context in {"admin", "customer"} else None
     try:
-        token, org_id, role = _issue_token_for_user(user, org_id)
+        token, org_id, role = _issue_token_for_user(user, org_id, scope=scope)
     except ValueError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -646,11 +675,14 @@ def api_otp_login_request(body: OtpLoginRequestBody):
 @router.post("/auth/otp-login/verify")
 def api_otp_login_verify(body: OtpLoginVerifyBody, request: Request):
     ensure_bootstrap()
+    from auth import is_admin_host, resolve_app_context, set_auth_cookie
     from backend.auth import session_manager
     from backend.security import auth_rate_limiter
     from otp_service import verify_otp
     from fastapi.responses import JSONResponse
-    import os
+
+    if is_admin_host(request):
+        raise HTTPException(status_code=403, detail="Email OTP sign-in is disabled on Admin Portal.")
 
     email = body.email
     auth_rate_limiter.check_or_raise(f"otp_verify:{email}", limit=8, window_seconds=300)
@@ -665,7 +697,9 @@ def api_otp_login_verify(body: OtpLoginVerifyBody, request: Request):
         raise HTTPException(status_code=403, detail="Account is suspended. Contact your administrator.")
 
     auth_rate_limiter.clear(f"otp_verify:{email}")
-    token, org_id, role = _issue_token_for_user(user)
+    app_context = resolve_app_context(request)
+    scope = app_context if app_context in {"admin", "customer"} else None
+    token, org_id, role = _issue_token_for_user(user, scope=scope)
     refresh_tok = session_manager.issue_refresh_token(user["id"], user["email"], org_id, role, bool(user.get("is_superadmin", False)))
     orgs = list_user_orgs(user["id"])
 
@@ -683,7 +717,5 @@ def api_otp_login_verify(body: OtpLoginVerifyBody, request: Request):
     }
 
     response = JSONResponse(payload)
-    from auth import set_auth_cookie
-
-    set_auth_cookie(response, token, request=request)
+    set_auth_cookie(response, token, request=request, is_admin_scope=False)
     return response
