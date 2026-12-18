@@ -320,7 +320,7 @@ async def preview_voice_sample(
                     "Content-Type": "application/json",
                 },
                 json={
-                    "model_id": "sonic-2",
+                    "model_id": "sonic-latest",
                     "transcript": text,
                     "voice": {"mode": "id", "id": body.voice_id},
                     "output_format": {"container": "wav", "encoding": "pcm_s16le", "sample_rate": 24000},
