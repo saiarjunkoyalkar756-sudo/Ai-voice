@@ -909,26 +909,34 @@ async function renderNumbers() {
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
         <div>
           <span class="section-label">Voicely Number Marketplace</span>
-          <h3 style="margin:2px 0 0">Buy Sarvam Calling Number (₹549/mo Flat)</h3>
+          <h3 style="margin:2px 0 0">Choose &amp; Buy a Calling Number (₹549/mo Flat)</h3>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <div class="btn-group" id="pool-type-filter" role="group" aria-label="Number type filter" style="display:inline-flex;gap:4px">
+            <button type="button" class="btn btn-primary btn-sm" data-pool-filter="all">All</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-pool-filter="mobile">Mobile</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-pool-filter="landline">Landline</button>
+          </div>
           <span class="tag tag-info">Wallet: ₹${walletAvail.toFixed(2)}</span>
           <button type="button" class="btn btn-secondary btn-sm" id="numbers-topup-btn">+ Add Credits</button>
         </div>
       </div>
-      <p class="muted" style="margin:0 0 12px;font-size:13px">Ready-to-activate Sarvam numbers posted by Voicely. Pays cleanly from Wallet (or opens Razorpay ₹549 checkout if Wallet balance is below ₹549). Tax-inclusive flat monthly rental.</p>
+      <p class="muted" style="margin:0 0 12px;font-size:13px">Ready-to-activate calling numbers posted by Voicely. Pay cleanly from Wallet (or open Razorpay ₹549 checkout if Wallet balance is below ₹549). Tax-inclusive flat monthly rental.</p>
       <div id="pool-buy-status" class="muted" style="margin-bottom:10px"></div>
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>Number</th><th>Carrier</th><th>Monthly Rental</th><th>Assign AI Employee</th><th>Action</th></tr></thead>
+          <thead><tr><th>Number</th><th>Type &amp; Carrier</th><th>Monthly Rental</th><th>Assign AI Employee</th><th>Action</th></tr></thead>
           <tbody>
             ${poolNumbers.length ? poolNumbers.map((pn) => {
               const pAmt = Number(pn.pool_price_inr || 549);
               const viaWallet = walletAvail >= pAmt;
+              const digits = String(pn.e164_number || "").replace(/\D/g, "");
+              const isMobile = digits.startsWith("91") ? /^[6-9]/.test(digits.slice(2)) : true;
+              const numType = isMobile ? "mobile" : "landline";
               return `
-                <tr>
+                <tr data-pool-row-type="${numType}">
                   <td><strong>${esc(pn.e164_number)}</strong></td>
-                  <td>${esc(pn.provider)} · ${esc(pn.country || "IN")}</td>
+                  <td><span class="tag tag-muted">${numType === "mobile" ? "Mobile" : "Landline"}</span> · ${esc(pn.provider)} · ${esc(pn.country || "IN")}</td>
                   <td><strong>₹${esc(pn.pool_price_inr || "549.00")}</strong> <span class="muted" style="font-size:11.5px">/mo flat</span></td>
                   <td>
                     <select class="input input-sm" data-pool-agent="${esc(pn.id)}">
@@ -942,7 +950,7 @@ async function renderNumbers() {
                     </button>
                   </td>
                 </tr>`;
-            }).join("") : `<tr><td colspan="5" class="muted">No available pool numbers right now — ask Platform Admin to post Sarvam numbers, or import your own Sarvam DID below.</td></tr>`}
+            }).join("") : `<tr><td colspan="5" class="muted">No available pool numbers right now — ask Platform Admin to post calling numbers, or import your own DID below.</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -950,7 +958,7 @@ async function renderNumbers() {
 
     <div class="card">
       <h3>Your Workspace Phone Numbers (${numbers.length})</h3>
-      <p class="muted" style="margin:2px 0 8px;font-size:12.5px">Assign any active DID to an AI Employee to enable real inbound &amp; outbound Sarvam phone calling and campaigns.</p>
+      <p class="muted" style="margin:2px 0 8px;font-size:12.5px">Assign any active DID to an AI Employee to enable real inbound &amp; outbound phone calling and campaigns.</p>
       <div id="num-health-banner" class="muted" style="margin-bottom:8px"></div>
       <div class="table-wrap">
         <table class="data-table">
@@ -995,6 +1003,19 @@ async function renderNumbers() {
 
   document.getElementById("numbers-topup-btn")?.addEventListener("click", () => selectTab("billing"));
 
+  contentEl.querySelectorAll("[data-pool-filter]").forEach((fbtn) => {
+    fbtn.addEventListener("click", () => {
+      const target = fbtn.dataset.poolFilter || "all";
+      contentEl.querySelectorAll("[data-pool-filter]").forEach((b) => {
+        b.classList.toggle("btn-primary", b === fbtn);
+        b.classList.toggle("btn-secondary", b !== fbtn);
+      });
+      contentEl.querySelectorAll("tr[data-pool-row-type]").forEach((row) => {
+        row.style.display = target === "all" || row.dataset.poolRowType === target ? "" : "none";
+      });
+    });
+  });
+
   contentEl.querySelectorAll("[data-buy-pool]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const numberId = btn.dataset.buyPool;
@@ -1007,7 +1028,7 @@ async function renderNumbers() {
       const payText = walletAvail >= Number(priceStr)
         ? `Debit ₹${priceStr} from your Wallet`
         : `Open Razorpay ₹${priceStr} Checkout (Wallet ₹${walletAvail.toFixed(2)} < ₹${priceStr})`;
-      if (!confirm(`Buy Sarvam number ${e164} for ₹${priceStr}/month flat?\nPayment: ${payText}`)) return;
+      if (!confirm(`Buy calling number ${e164} for ₹${priceStr}/month flat?\nPayment: ${payText}`)) return;
       btn.disabled = true;
       if (statusBox) statusBox.textContent = `Reserving ${e164}…`;
       try {

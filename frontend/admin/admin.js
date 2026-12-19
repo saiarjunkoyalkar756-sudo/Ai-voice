@@ -184,25 +184,25 @@ async function renderNumbers() {
     <form id="post-pool-did-form" class="card" style="margin-bottom:20px;border-left:4px solid #10b981">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
         <div>
-          <span class="section-label">Sarvam Inventory Pool</span>
-          <h3 style="margin:2px 0 0">Post Sarvam Number to Client Marketplace (₹549/mo Flat)</h3>
+          <span class="section-label">Number Inventory Pool</span>
+          <h3 style="margin:2px 0 0">Post Calling Number to Client Marketplace (₹549/mo Flat)</h3>
         </div>
         <span class="tag tag-ok">${availableCount} Available to Buy</span>
       </div>
-      <p class="muted" style="margin:0 0 12px;font-size:13px">Purchase numbers in <a href="https://indus.sarvam.ai/samvaad" target="_blank" rel="noopener">Sarvam Console</a>, then post them here. Client workspaces can buy available DIDs directly from Phone Numbers using Wallet credits or Razorpay.</p>
+      <p class="muted" style="margin:0 0 12px;font-size:13px">Add verified DIDs (LiveKit SIP, Twilio, Telnyx, or Sarvam Vobiz) to the public marketplace. Client workspaces can buy available numbers directly from Phone Numbers using Wallet credits or Razorpay.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;align-items:end">
         <label class="field"><span>E.164 Number</span><input class="input" name="e164_number" placeholder="+918064273365" required /></label>
         <label class="field"><span>Monthly Price (INR)</span><input class="input" name="price_inr" type="number" step="1" min="1" value="549.00" required /></label>
         <label class="field"><span>Provider</span>
           <select class="input" name="provider">
-            <option value="sarvam_vobiz" selected>Sarvam Vobiz</option>
-            <option value="livekit_sip">LiveKit SIP</option>
+            <option value="livekit_sip" selected>LiveKit SIP</option>
             <option value="twilio">Twilio</option>
             <option value="telnyx">Telnyx</option>
+            <option value="sarvam_vobiz">Sarvam Vobiz</option>
           </select>
         </label>
-        <label class="field"><span>Sarvam App ID (optional)</span><input class="input" name="sarvam_app_id" placeholder="Conversatio-..." /></label>
-        <label class="field"><span>Connection ID (optional)</span><input class="input" name="sarvam_connection_id" placeholder="7759af64-..." /></label>
+        <label class="field"><span>Provider App ID (optional)</span><input class="input" name="sarvam_app_id" placeholder="Optional App ID" /></label>
+        <label class="field"><span>Connection / Trunk ID (optional)</span><input class="input" name="sarvam_connection_id" placeholder="Optional Trunk / Conn ID" /></label>
         <div style="display:flex;align-items:flex-end">
           <button class="btn btn-primary btn-voicely btn-voicely--soft" type="submit" style="width:100%">+ Post to ₹549 Pool</button>
         </div>
