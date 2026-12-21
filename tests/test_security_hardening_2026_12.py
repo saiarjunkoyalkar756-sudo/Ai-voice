@@ -364,3 +364,60 @@ def test_concurrent_billing_verify_completes_exactly_once():
     non_duplicates = sum(1 for r in results if not r.get("duplicate"))
     assert non_duplicates == 1
     assert duplicates == 4
+
+
+def test_voice_studio_assign_fails_closed_in_production():
+    from unittest.mock import AsyncMock
+    from backend.voice_studio.routes import router as vs_router
+
+    app = FastAPI()
+    app.include_router(vs_router)
+    ctx = _ctx("org_vs_prod", role="owner")
+    for route in vs_router.routes:
+        dep = getattr(route, "dependant", None)
+        if dep:
+            for d in dep.dependencies:
+                if d.call is not None and "role" in getattr(d.call, "__qualname__", ""):
+                    app.dependency_overrides[d.call] = lambda: ctx
+    client = TestClient(app)
+
+    with patch.dict(os.environ, {"ENVIRONMENT": "production"}), \
+         patch("agents_db.get_agent_row", new=AsyncMock(return_value=None)):
+        assert client.post(
+            "/api/v2/voice-studio/assign",
+            json={"agent_id": "missing-ag", "voice_profile_id": "vp-1"},
+        ).status_code == 404
+
+    with patch.dict(os.environ, {"ENVIRONMENT": "production"}), \
+         patch("agents_db.get_agent_row", new=AsyncMock(side_effect=RuntimeError("db down"))):
+        assert client.post(
+            "/api/v2/voice-studio/assign",
+            json={"agent_id": "any-ag", "voice_profile_id": "vp-1"},
+        ).status_code == 503
+
+    with patch.dict(os.environ, {"ENVIRONMENT": "production"}), \
+         patch("agents_db.get_agent_row", new=AsyncMock(return_value={"id": "other-ag", "org_id": "org_other"})):
+        assert client.post(
+            "/api/v2/voice-studio/assign",
+            json={"agent_id": "other-ag", "voice_profile_id": "vp-1"},
+        ).status_code == 404
+
+
+def test_dnc_storage_fails_closed_when_supabase_unavailable_in_strict_mode():
+    store = CampaignEngineStore()
+    org_uuid = str(uuid4())
+    fake_sb = MagicMock()
+    fake_sb.table.return_value.select.return_value.eq.return_value.in_.return_value.limit.return_value.execute.side_effect = Exception("db outage")
+    with patch.dict(os.environ, {"ENVIRONMENT": "production", "SAAS_STORAGE_BACKEND": "supabase"}), \
+         patch("backend.campaigns.get_saas_supabase", return_value=fake_sb):
+        # Fail closed: outage treats number as DNC-blocked rather than dialing
+        assert store.is_dnc(org_uuid, "+919876543210") is True
+
+
+def test_exotel_ownership_fails_closed_on_supabase_error():
+    from backend.telephony import _verify_call_ownership
+
+    fake_sb = MagicMock()
+    fake_sb.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.side_effect = Exception("db down")
+    with patch("backend.supabase_store.get_saas_supabase", return_value=fake_sb):
+        assert _verify_call_ownership("sid_not_in_mem", "org_a", provider="exotel") is False

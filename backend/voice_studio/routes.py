@@ -295,18 +295,25 @@ async def clone_voice_upload(
 
 @router.post("/assign")
 async def assign_voice(body: AssignBody, ctx: AuthContext = Depends(require_org_roles({"owner", "admin"}))):
+    import os
+
     if not ctx.org_id:
         raise HTTPException(status_code=400, detail="Org context required")
+    strict = os.environ.get("ENVIRONMENT", "").strip().lower() in {"prod", "production"} or os.environ.get("STRICT_PERSISTENCE", "").strip().lower() in {"1", "true", "yes"}
     try:
         from agents_db import get_agent_row
 
         agent = await get_agent_row(body.agent_id)
-        if agent and not ctx.is_superadmin and str(agent.get("org_id") or "") != str(ctx.org_id or ""):
+    except Exception as exc:
+        if strict:
+            raise HTTPException(status_code=503, detail="Unable to verify agent ownership") from exc
+        agent = None
+    if agent is None:
+        if strict:
             raise HTTPException(status_code=404, detail="Agent not found")
-    except HTTPException:
-        raise
-    except Exception:
-        pass
+    elif not ctx.is_superadmin and str(agent.get("org_id") or "") != str(ctx.org_id or ""):
+        raise HTTPException(status_code=404, detail="Agent not found")
+
     ok = assign_voice_to_agent(ctx.org_id, body.agent_id, body.voice_profile_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Voice profile not found or revoked")

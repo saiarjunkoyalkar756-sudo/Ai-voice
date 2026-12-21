@@ -336,7 +336,8 @@ export async function renderConversationsWorkspace(contentEl) {
           if (detail?.data) c = { ...c, ...detail.data };
         } catch {}
       }
-      const streamUrl = c.recording_stream_url || (c.id && (c.recording_url || c.room_id) ? `/api/calls/${encodeURIComponent(c.id)}/recording` : "");
+      const rawStreamUrl = c.recording_stream_url || (c.id && (c.recording_url || c.room_id) ? `/api/calls/${encodeURIComponent(c.id)}/recording` : "");
+      const streamUrl = /^(\/(?!\/)|https?:\/\/)/i.test(String(rawStreamUrl || "")) ? String(rawStreamUrl) : "";
       const transcriptText = Array.isArray(c.transcript)
         ? c.transcript.map((t) => `${t.role || t.speaker || "Speaker"}: ${t.content || t.text || ""}`).join("\n")
         : (typeof c.transcript === "string" && c.transcript.trim() ? c.transcript : "No transcript available yet.");

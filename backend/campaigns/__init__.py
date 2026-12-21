@@ -44,6 +44,16 @@ def _contact_consent_eligible(contact: dict[str, Any]) -> tuple[bool, str]:
     return True, status
 
 
+def _is_strict_dnc_persistence() -> bool:
+    import os
+
+    env = os.environ.get("ENVIRONMENT", "").strip().lower()
+    backend = os.environ.get("SAAS_STORAGE_BACKEND", "").strip().lower()
+    if backend == "memory":
+        return False
+    return env in {"prod", "production"} or os.environ.get("STRICT_PERSISTENCE", "").strip().lower() in {"1", "true", "yes"}
+
+
 class CampaignEngineStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -51,29 +61,62 @@ class CampaignEngineStore:
         self._dnc: dict[str, set[str]] = {}
 
     def add_dnc(self, org_id: str, phones: list[str]) -> None:
+        normalized: list[str] = []
+        for p in phones:
+            raw = str(p or "").strip()
+            if not raw:
+                continue
+            normalized.append(_canonical_phone(raw) or raw)
+        if not normalized:
+            return
+        sb = get_saas_supabase()
+        if sb and _is_uuid(org_id):
+            try:
+                rows_to_upsert = [{"org_id": org_id, "phone": ph} for ph in normalized]
+                sb.table("dnc_list").upsert(rows_to_upsert, on_conflict="org_id,phone").execute()
+            except Exception as exc:
+                if _is_strict_dnc_persistence():
+                    raise RuntimeError("Authoritative DNC storage unavailable") from exc
         with self._lock:
             s = self._dnc.setdefault(org_id, set())
-            for p in phones:
-                raw = str(p or "").strip()
-                if not raw:
-                    continue
-                canon = _canonical_phone(raw)
-                s.add(canon or raw)
+            for ph in normalized:
+                s.add(ph)
 
     def list_dnc(self, org_id: str) -> list[str]:
+        merged: set[str] = set()
+        sb = get_saas_supabase()
+        if sb and _is_uuid(org_id):
+            try:
+                res = sb.table("dnc_list").select("phone").eq("org_id", org_id).execute()
+                for r in sb_rows(res):
+                    if r.get("phone"):
+                        merged.add(str(r["phone"]))
+            except Exception as exc:
+                if _is_strict_dnc_persistence():
+                    raise RuntimeError("Authoritative DNC storage unavailable") from exc
         with self._lock:
-            return sorted(self._dnc.get(org_id, set()))
+            merged.update(self._dnc.get(org_id, set()))
+        return sorted(merged)
 
     def remove_dnc(self, org_id: str, phone: str) -> None:
         raw = str(phone or "").strip()
         canon = _canonical_phone(raw)
+        sb = get_saas_supabase()
+        if sb and _is_uuid(org_id):
+            try:
+                if canon:
+                    sb.table("dnc_list").delete().eq("org_id", org_id).eq("phone", canon).execute()
+                if raw and raw != canon:
+                    sb.table("dnc_list").delete().eq("org_id", org_id).eq("phone", raw).execute()
+            except Exception as exc:
+                if _is_strict_dnc_persistence():
+                    raise RuntimeError("Authoritative DNC storage unavailable") from exc
         with self._lock:
             s = self._dnc.get(org_id, set())
             if canon:
                 s.discard(canon)
             if raw:
                 s.discard(raw)
-            # Remove any legacy equivalent formats too
             for existing in list(s):
                 if canon and _canonical_phone(existing) == canon:
                     s.discard(existing)
@@ -83,6 +126,17 @@ class CampaignEngineStore:
         if not raw:
             return False
         canon = _canonical_phone(raw)
+        sb = get_saas_supabase()
+        if sb and _is_uuid(org_id):
+            try:
+                candidates = [c for c in {raw, canon} if c]
+                res = sb.table("dnc_list").select("phone").eq("org_id", org_id).in_("phone", candidates).limit(1).execute()
+                if sb_rows(res):
+                    return True
+            except Exception as exc:
+                if _is_strict_dnc_persistence():
+                    # Fail closed: treat as blocked if authoritative DNC storage cannot be checked
+                    return True
         with self._lock:
             dnc_set = self._dnc.get(org_id, set())
             if raw in dnc_set or (canon and canon in dnc_set):

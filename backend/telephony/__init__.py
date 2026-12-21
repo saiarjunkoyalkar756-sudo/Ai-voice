@@ -1089,11 +1089,19 @@ def _verify_call_ownership(call_sid: str, org_id: str, provider: str = "exotel")
 
         sb = get_saas_supabase()
         if sb:
-            res = sb.table("call_logs").select("id,org_id").eq("org_id", org_id).eq("room_id", sid).limit(1).execute()
+            res = (
+                sb.table("call_logs")
+                .select("id,org_id")
+                .eq("org_id", org_id)
+                .eq("room_id", sid)
+                .limit(1)
+                .execute()
+            )
             if sb_rows(res):
                 return True
     except Exception:
-        pass
+        # Fail closed: never allow hangup on ownership lookup error
+        return False
     return False
 
 
