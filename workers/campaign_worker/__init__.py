@@ -127,7 +127,11 @@ def process_campaign_batch(
             break
         if contact["status"] != "pending":
             continue
-        if campaign_engine_store.is_dnc(org_id, contact["phone"]):
+        from backend.campaigns import _canonical_phone, _contact_consent_eligible
+
+        canon_phone = _canonical_phone(contact.get("phone"))
+        consent_ok, _ = _contact_consent_eligible(contact)
+        if not canon_phone or not consent_ok or campaign_engine_store.is_dnc(org_id, canon_phone):
             contact["status"] = "dnc_skipped"
             skipped += 1
             continue

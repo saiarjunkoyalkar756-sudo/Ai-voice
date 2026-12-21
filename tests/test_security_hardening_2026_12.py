@@ -288,3 +288,79 @@ def test_prompt_compiler_preserves_long_custom_prompt_without_truncating():
     compiled = compile_system_prompt(live_cfg, lang_preset="english")
     assert marker in compiled.text
     assert compiled.budget >= 2400
+
+
+def test_campaign_worker_blocks_revoked_and_missing_consent_at_dispatch():
+    from workers.campaign_worker import process_campaign_batch
+
+    store = CampaignEngineStore()
+    camp = store.create_campaign(
+        "org_wk_sec",
+        "Worker Consent Guard",
+        "agent_1",
+        contacts=[{"phone": "+919777777777", "consent_status": "granted"}],
+    )
+    # Simulate consent revoked AFTER campaign creation
+    camp["contacts"][0]["consent_status"] = "revoked"
+    store.transition("org_wk_sec", camp["id"], "running")
+
+    dial_called = []
+    with patch("workers.campaign_worker.campaign_engine_store", store):
+        res = process_campaign_batch(
+            "org_wk_sec",
+            camp["id"],
+            dial_fn=lambda _a, c: (dial_called.append(c) or True),
+            enforce_wallet=False,
+        )
+    assert dial_called == []
+    assert res["dialed"] == 0
+    assert res["skipped"] == 1
+    assert camp["contacts"][0]["status"] == "dnc_skipped"
+
+
+def test_concurrent_billing_verify_completes_exactly_once():
+    import concurrent.futures
+
+    store = BillingStore()
+    tx = {
+        "id": "tx_conc",
+        "org_id": "org_conc",
+        "provider": "razorpay",
+        "provider_order_id": "order_CONC",
+        "provider_transaction_id": "",
+        "amount": "250.00",
+        "currency": "INR",
+        "status": "pending",
+        "plan_code": "wallet_topup",
+        "transaction_type": "wallet_topup",
+        "created_at": "2026-12-21T00:00:00Z",
+        "updated_at": "2026-12-21T00:00:00Z",
+    }
+    store._transactions["tx_conc"] = tx
+    fake_gw = MagicMock()
+    fake_gw.is_configured.return_value = True
+    fake_gw.verify_payment.return_value = {
+        "verified": True,
+        "provider_order_id": "order_CONC",
+        "provider_payment_id": "pay_CONC",
+        "amount": "250.00",
+        "currency": "INR",
+    }
+    actor = {"user_id": "u1", "email": "u1@test.local", "role": "owner"}
+
+    with patch.object(store, "get_provider", return_value=fake_gw):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+            results = list(
+                ex.map(
+                    lambda _: store.verify_client_payment(
+                        "org_conc",
+                        {"provider": "razorpay", "transaction_id": "tx_conc"},
+                        actor,
+                    ),
+                    range(5),
+                )
+            )
+    duplicates = sum(1 for r in results if r.get("duplicate"))
+    non_duplicates = sum(1 for r in results if not r.get("duplicate"))
+    assert non_duplicates == 1
+    assert duplicates == 4

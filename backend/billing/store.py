@@ -1379,6 +1379,13 @@ class BillingStore:
     ) -> dict[str, Any]:
         with self._org_lock(org_id):
             if tx["status"] == "succeeded":
+                existing_pid = str(tx.get("provider_transaction_id") or "").strip()
+                if existing_pid and provider_payment_id and existing_pid != provider_payment_id:
+                    raise BillingError(
+                        "Transaction already completed with a different payment",
+                        status_code=409,
+                        code="payment_mismatch",
+                    )
                 return {"transaction": dict(tx), "duplicate": True}
 
             tx["status"] = "succeeded"
