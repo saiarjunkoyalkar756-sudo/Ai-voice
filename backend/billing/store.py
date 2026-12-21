@@ -1532,7 +1532,7 @@ class BillingStore:
         return out_res
 
     def verify_client_payment(self, org_id: str, body: dict[str, Any], actor: dict[str, str]) -> dict[str, Any]:
-        provider_name = str(body.get("provider") or "").lower()
+        provider_name = str(body.get("provider") or "").lower().strip()
         if provider_name not in {"stripe", "razorpay"}:
             raise BillingError("Only verified gateway payments (stripe/razorpay) can be confirmed", status_code=400)
         gw = self.get_provider(provider_name)
@@ -1549,34 +1549,115 @@ class BillingStore:
                 action="payment.verification_failed",
                 target_type="transaction",
                 target_id=str(body.get("transaction_id") or body.get("provider_order_id") or ""),
-                details={"error": ver.get("error", "Verification failed")},
+                details={"provider": provider_name, "error": ver.get("error", "Verification failed")},
             )
             raise BillingError(ver.get("error") or "Payment verification failed", status_code=400, code="verification_failed")
 
+        verified_order_id = str(ver.get("provider_order_id") or "").strip()
+        verified_sub_id = str(ver.get("provider_subscription_id") or "").strip()
+        verified_payment_id = str(ver.get("provider_payment_id") or "").strip()
+        verified_ref = verified_order_id or verified_sub_id or str(ver.get("session_id") or "").strip()
+
+        def _audit_fail(reason: str, target_id: str = "") -> None:
+            self.log_audit(
+                org_id=org_id,
+                actor_user_id=actor.get("user_id", ""),
+                actor_email=actor.get("email", ""),
+                actor_role=actor.get("role", ""),
+                action="payment.verification_rejected",
+                target_type="transaction",
+                target_id=target_id,
+                details={"provider": provider_name, "reason": reason},
+            )
+
         with self._global_lock:
             tx = None
-            tx_id = body.get("transaction_id")
-            if tx_id and tx_id in self._transactions and self._transactions[tx_id]["org_id"] == org_id:
-                tx = self._transactions[tx_id]
-            else:
-                order_or_session = str(body.get("provider_order_id") or body.get("session_id") or "")
+            tx_id = str(body.get("transaction_id") or "").strip()
+            if tx_id:
+                cand = self._transactions.get(tx_id)
+                if not cand or cand.get("org_id") != org_id:
+                    _audit_fail("transaction_not_found_or_wrong_org", tx_id)
+                    raise BillingError("Matching pending payment transaction not found for this organization", status_code=404)
+                tx = cand
+            elif verified_ref:
                 for cand in self._transactions.values():
-                    if cand["org_id"] == org_id and (
-                        cand["provider_order_id"] == order_or_session
-                        or cand["provider_transaction_id"] == order_or_session
+                    if cand.get("org_id") == org_id and (
+                        cand.get("provider_order_id") == verified_ref
+                        or cand.get("provider_transaction_id") == verified_ref
                     ):
                         tx = cand
                         break
-        if not tx:
-            raise BillingError("Matching pending payment transaction not found for this organization", status_code=404)
+            if not tx:
+                _audit_fail("no_matching_transaction", verified_ref)
+                raise BillingError("Matching pending payment transaction not found for this organization", status_code=404)
 
-        return self._complete_succeeded_transaction(
+            # Strict provider binding
+            tx_provider = str(tx.get("provider") or "").lower().strip()
+            if tx_provider != provider_name:
+                _audit_fail("provider_mismatch", str(tx.get("id") or ""))
+                raise BillingError("Payment provider does not match the transaction", status_code=400, code="provider_mismatch")
+
+            # Strict gateway order/session binding: verified ref MUST match stored order/session id
+            stored_order_id = str(tx.get("provider_order_id") or "").strip()
+            stored_tx_id = str(tx.get("provider_transaction_id") or "").strip()
+            if stored_order_id:
+                if not verified_ref or verified_ref not in {stored_order_id, stored_tx_id}:
+                    _audit_fail("order_id_mismatch", str(tx.get("id") or ""))
+                    raise BillingError("Verified payment order does not match this transaction", status_code=400, code="order_mismatch")
+            elif not verified_ref:
+                _audit_fail("missing_verified_order_ref", str(tx.get("id") or ""))
+                raise BillingError("Verified payment reference is missing", status_code=400, code="order_mismatch")
+
+            # Reject cancelled / expired / failed / refunded transactions
+            tx_status = str(tx.get("status") or "").lower().strip()
+            if tx_status in {"cancelled", "canceled", "expired", "failed", "refunded"}:
+                _audit_fail(f"invalid_tx_status:{tx_status}", str(tx.get("id") or ""))
+                raise BillingError(f"Transaction cannot be completed from status '{tx_status}'", status_code=409, code="invalid_status")
+
+            # Prevent attaching a DIFFERENT payment ID to an already-succeeded transaction
+            if tx_status == "succeeded":
+                if stored_tx_id and verified_payment_id and stored_tx_id != verified_payment_id:
+                    _audit_fail("replay_payment_id_mismatch", str(tx.get("id") or ""))
+                    raise BillingError("Transaction was already completed with a different payment", status_code=409, code="payment_mismatch")
+                return {"transaction": dict(tx), "duplicate": True}
+
+            # Validate amount and currency when returned by the gateway
+            ver_amount = ver.get("amount")
+            if ver_amount is not None and str(ver_amount).strip() != "":
+                try:
+                    if quantize_money(ver_amount) != quantize_money(tx.get("amount", "0")):
+                        _audit_fail("amount_mismatch", str(tx.get("id") or ""))
+                        raise BillingError("Verified payment amount does not match transaction amount", status_code=400, code="amount_mismatch")
+                except BillingError:
+                    raise
+                except Exception:
+                    _audit_fail("invalid_verified_amount", str(tx.get("id") or ""))
+                    raise BillingError("Invalid verified payment amount", status_code=400, code="amount_mismatch")
+
+            ver_currency = str(ver.get("currency") or "").upper().strip()
+            tx_currency = str(tx.get("currency") or "").upper().strip()
+            if ver_currency and tx_currency and ver_currency != tx_currency:
+                _audit_fail("currency_mismatch", str(tx.get("id") or ""))
+                raise BillingError("Verified payment currency does not match transaction currency", status_code=400, code="currency_mismatch")
+
+        result = self._complete_succeeded_transaction(
             org_id=org_id,
             tx=tx,
-            provider_payment_id=str(ver.get("provider_payment_id") or ""),
-            provider_subscription_id=str(ver.get("provider_subscription_id") or ""),
+            provider_payment_id=verified_payment_id,
+            provider_subscription_id=verified_sub_id,
             actor_ref=actor.get("email") or "checkout_verify",
         )
+        self.log_audit(
+            org_id=org_id,
+            actor_user_id=actor.get("user_id", ""),
+            actor_email=actor.get("email", ""),
+            actor_role=actor.get("role", ""),
+            action="payment.verification_succeeded",
+            target_type="transaction",
+            target_id=str(tx.get("id") or ""),
+            details={"provider": provider_name, "duplicate": bool(result.get("duplicate"))},
+        )
+        return result
 
     def _generate_invoice_locked(
         self,

@@ -933,26 +933,31 @@ async def trigger_sarvam_outbound(
     from backend.campaigns import campaign_engine_store
     from backend.governance import governance_store
 
+    from phone_utils import is_valid_phone_number, normalize_phone_number
+
     org_id = str(ctx.org_id or "")
+    to_number = normalize_phone_number(body.to_number)
+    if not is_valid_phone_number(to_number):
+        raise HTTPException(status_code=400, detail="Valid E.164 to_number is required")
     if body.require_confirmation and not body.confirmed:
         raise HTTPException(status_code=400, detail="Explicit confirmation required before placing a live Sarvam call")
     if body.cooldown_seconds and body.cooldown_seconds > 0:
-        key = (org_id, body.to_number.strip())
+        key = (org_id, to_number)
         now_m = time.monotonic()
         last = _TEST_CALL_COOLDOWNS.get(key, 0.0)
         if now_m - last < min(body.cooldown_seconds, 120):
             rem = max(1, int(min(body.cooldown_seconds, 120) - (now_m - last)))
-            raise HTTPException(status_code=429, detail=f"Test call cooldown active. Wait {rem}s before re-dialing {body.to_number}.")
+            raise HTTPException(status_code=429, detail=f"Test call cooldown active. Wait {rem}s before re-dialing.")
         _TEST_CALL_COOLDOWNS[key] = now_m
     blocked, block_reason = governance_store.is_outbound_blocked(org_id)
     if blocked:
         raise HTTPException(status_code=403, detail=block_reason)
     provider: SarvamSamvaadProvider = PROVIDERS["sarvam_vobiz"]  # type: ignore[assignment]
-    if campaign_engine_store.is_dnc(org_id, body.to_number):
-        raise HTTPException(status_code=403, detail=f"Number {body.to_number} is on the Do-Not-Call list")
+    if campaign_engine_store.is_dnc(org_id, to_number):
+        raise HTTPException(status_code=403, detail="Number is on the Do-Not-Call list")
     if not provider.is_configured():
         res = provider.trigger_outbound_call(
-            to_number=body.to_number,
+            to_number=to_number,
             from_number=body.from_number,
             app_id=body.app_id,
             variables=body.variables,
@@ -973,7 +978,7 @@ async def trigger_sarvam_outbound(
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
     res = provider.trigger_outbound_call(
-        to_number=body.to_number,
+        to_number=to_number,
         from_number=body.from_number,
         app_id=body.app_id,
         variables=body.variables,
@@ -1058,6 +1063,8 @@ def trigger_exotel_outbound(
         if reservation:
             billing_store.release_call_reservation(org_id, call_id, reason="exotel_trigger_failed")
         raise HTTPException(status_code=502, detail=res.get("limitation") or "Exotel outbound trigger failed")
+    ext_sid = str(res.get("call_sid") or res.get("sid") or call_id).strip()
+    _EXOTEL_CALL_OWNERS[ext_sid] = {"org_id": org_id, "provider": "exotel", "call_id": call_id}
     return {
         "ok": True,
         "provider": "exotel",
@@ -1067,11 +1074,37 @@ def trigger_exotel_outbound(
     }
 
 
+_EXOTEL_CALL_OWNERS: dict[str, dict[str, str]] = {}
+
+
+def _verify_call_ownership(call_sid: str, org_id: str, provider: str = "exotel") -> bool:
+    sid = str(call_sid or "").strip()
+    if not sid or not org_id:
+        return False
+    rec = _EXOTEL_CALL_OWNERS.get(sid)
+    if rec:
+        return rec.get("org_id") == org_id and rec.get("provider") == provider
+    try:
+        from backend.supabase_store import get_saas_supabase, rows as sb_rows
+
+        sb = get_saas_supabase()
+        if sb:
+            res = sb.table("call_logs").select("id,org_id").eq("org_id", org_id).eq("room_id", sid).limit(1).execute()
+            if sb_rows(res):
+                return True
+    except Exception:
+        pass
+    return False
+
+
 @router.post("/exotel/calls/{call_sid}/hangup")
 def hangup_exotel_call(
     call_sid: str,
-    _ctx: AuthContext = Depends(require_org_roles({"owner", "admin", "member"})),
+    ctx: AuthContext = Depends(require_org_roles({"owner", "admin", "member"})),
 ):
+    org_id = str(ctx.org_id or "")
+    if not ctx.is_superadmin and not _verify_call_ownership(call_sid, org_id, provider="exotel"):
+        raise HTTPException(status_code=404, detail="Call not found")
     prov = PROVIDERS["exotel"]
     assert isinstance(prov, ExotelProvider)
     return prov.hangup_call(call_sid)

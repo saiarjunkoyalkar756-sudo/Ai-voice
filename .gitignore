@@ -34,3 +34,9 @@ frontend/brand/orig_speaksy/
 
 *.sqlite3
 *.db
+
+# Lead / contact datasets (never commit)
+data/prospects_*.csv
+data/demo_requests.jsonl
+data/agent_builder_drafts.json
+

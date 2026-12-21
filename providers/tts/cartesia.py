@@ -55,7 +55,7 @@ class CartesiaTTSProvider(BaseTTSProvider):
                     "Content-Type": "application/json",
                 },
                 json={
-                    "model_id": os.environ.get("CARTESIA_TTS_MODEL", "sonic-2"),
+                    "model_id": os.environ.get("CARTESIA_TTS_MODEL", "sonic-latest"),
                     "transcript": text,
                     "voice": {"mode": "id", "id": vid},
                     "output_format": {"container": "mp3", "bit_rate": 128000, "sample_rate": 44100},

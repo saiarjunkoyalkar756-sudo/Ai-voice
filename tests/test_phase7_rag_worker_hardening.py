@@ -110,8 +110,8 @@ def test_connected_campaign_worker_respects_dry_run_and_dnc(monkeypatch):
         name="Hardening Campaign",
         agent_id=str(uuid.uuid4()),
         contacts=[
-            {"phone": "+919111111111", "name": "DNC Lead"},
-            {"phone": "+919222222222", "name": "Valid Lead"},
+            {"phone": "+919111111111", "name": "DNC Lead", "consent_status": "granted"},
+            {"phone": "+919222222222", "name": "Valid Lead", "consent_status": "granted"},
         ],
     )
     campaign_engine_store.transition(org_id, camp["id"], "running")

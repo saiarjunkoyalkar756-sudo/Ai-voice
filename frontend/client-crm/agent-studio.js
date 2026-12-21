@@ -383,6 +383,7 @@ export async function renderAiAgentStudio(containerEl, opts = {}) {
       try {
         const res = await apiFetch("/api/v2/agents/builder/understand", {
           method: "POST",
+          timeoutMs: 60000,
           body: JSON.stringify({
             draft_id: state.draftId,
             description: desc,
@@ -432,6 +433,7 @@ export async function renderAiAgentStudio(containerEl, opts = {}) {
         try {
           const res = await apiFetch("/api/v2/agents/builder/regenerate-section", {
             method: "POST",
+            timeoutMs: 60000,
             body: JSON.stringify({ draft_id: state.draftId, section }),
           });
           state.config = res.config;
@@ -538,6 +540,7 @@ export async function renderAiAgentStudio(containerEl, opts = {}) {
     try {
       const res = await apiFetch("/api/v2/agents/builder/generate", {
         method: "POST",
+        timeoutMs: 60000,
         body: JSON.stringify({
           draft_id: state.draftId,
           description: state.description,

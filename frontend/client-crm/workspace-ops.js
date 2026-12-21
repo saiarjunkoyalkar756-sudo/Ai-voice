@@ -337,9 +337,9 @@ export async function renderConversationsWorkspace(contentEl) {
         } catch {}
       }
       const streamUrl = c.recording_stream_url || (c.id && (c.recording_url || c.room_id) ? `/api/calls/${encodeURIComponent(c.id)}/recording` : "");
-      const transcriptText = typeof c.transcript === "string"
-        ? c.transcript
-        : (c.transcript ? JSON.stringify(c.transcript, null, 2) : "No transcript available yet.");
+      const transcriptText = Array.isArray(c.transcript)
+        ? c.transcript.map((t) => `${t.role || t.speaker || "Speaker"}: ${t.content || t.text || ""}`).join("\n")
+        : (typeof c.transcript === "string" && c.transcript.trim() ? c.transcript : "No transcript available yet.");
 
       drawerBody.innerHTML = `
         <p class="muted"><strong>Call ID:</strong> <code>${esc(c.id || "—")}</code> · <strong>Duration:</strong> ${esc(c.duration_seconds || 0)}s</p>
@@ -672,26 +672,79 @@ export async function renderIntegrationsWorkspace(contentEl, rerender) {
     </div>`;
 
   const statusBox = document.getElementById("integ-status");
-  contentEl.querySelectorAll("[data-conn],[data-rot-int]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const prov = btn.dataset.conn || btn.dataset.rotInt;
-      const apiKey = prompt(`Enter credential / API key for ${prov} (stored encrypted with Fernet; never shown again):`);
+  const openCredModal = (prov, isRotate) => {
+    const existing = document.getElementById("voicely-integ-modal");
+    if (existing) existing.remove();
+    const overlay = document.createElement("div");
+    overlay.id = "voicely-integ-modal";
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px";
+    overlay.innerHTML = `
+      <form id="voicely-integ-form" style="background:#fff;color:#0f172a;border-radius:14px;padding:22px;width:min(440px,96vw);box-shadow:0 24px 60px rgba(0,0,0,.25)">
+        <h3 style="margin:0 0 6px">${isRotate ? "Rotate" : "Connect"} ${esc(prov)}</h3>
+        <p class="muted" style="margin:0 0 12px;font-size:13px">Stored encrypted in the vault. The full key is never shown again.</p>
+        <label class="field" style="display:block;margin-bottom:12px">
+          <span>API Key / Credential</span>
+          <input class="input" id="voicely-integ-key" type="password" autocomplete="off" required minlength="6" placeholder="Paste API key..." />
+        </label>
+        <div id="voicely-integ-err" style="color:#b91c1c;font-size:12.5px;margin-bottom:10px"></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn btn-secondary btn-sm" id="voicely-integ-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm btn-voicely" id="voicely-integ-save">${isRotate ? "Rotate Key" : "Save & Connect"}</button>
+        </div>
+      </form>`;
+    document.body.appendChild(overlay);
+    overlay.querySelector("#voicely-integ-cancel")?.addEventListener("click", () => overlay.remove());
+    overlay.addEventListener("click", (ev) => { if (ev.target === overlay) overlay.remove(); });
+    overlay.querySelector("#voicely-integ-form")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const errEl = overlay.querySelector("#voicely-integ-err");
+      const saveBtn = overlay.querySelector("#voicely-integ-save");
+      const apiKey = String(overlay.querySelector("#voicely-integ-key")?.value || "").trim();
       if (!apiKey) return;
-      const endpoint = btn.dataset.rotInt ? `/api/v2/integrations/${prov}/rotate` : `/api/v2/integrations/${prov}`;
-      await apiFetch(endpoint, { method: btn.dataset.rotInt ? "POST" : "PUT", body: JSON.stringify({ credentials: { api_key: apiKey }, config: {} }) });
-      await rerender();
+      if (saveBtn) saveBtn.disabled = true;
+      if (errEl) errEl.textContent = "";
+      try {
+        const endpoint = isRotate
+          ? `/api/v2/integrations/${encodeURIComponent(prov)}/rotate`
+          : `/api/v2/integrations/${encodeURIComponent(prov)}`;
+        await apiFetch(endpoint, {
+          method: isRotate ? "POST" : "PUT",
+          body: JSON.stringify({ credentials: { api_key: apiKey }, config: {} }),
+        });
+        overlay.remove();
+        await rerender();
+      } catch (err) {
+        if (errEl) errEl.textContent = err.message || "Failed to save integration credentials.";
+        if (saveBtn) saveBtn.disabled = false;
+      }
+    });
+    overlay.querySelector("#voicely-integ-key")?.focus();
+  };
+
+  contentEl.querySelectorAll("[data-conn],[data-rot-int]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const prov = btn.dataset.conn || btn.dataset.rotInt;
+      openCredModal(prov, Boolean(btn.dataset.rotInt));
     });
   });
   contentEl.querySelectorAll("[data-test-int]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const res = await apiFetch(`/api/v2/integrations/${btn.dataset.testInt}/test`, { method: "POST" });
-      if (statusBox) statusBox.textContent = `${res.provider}: ${res.message}`;
+      try {
+        const res = await apiFetch(`/api/v2/integrations/${encodeURIComponent(btn.dataset.testInt)}/test`, { method: "POST" });
+        if (statusBox) statusBox.textContent = `${res.provider}: ${res.message}`;
+      } catch (err) {
+        if (statusBox) statusBox.textContent = err.message || "Integration test failed.";
+      }
     });
   });
   contentEl.querySelectorAll("[data-disc]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await apiFetch(`/api/v2/integrations/${btn.dataset.disc}`, { method: "DELETE" });
-      await rerender();
+      try {
+        await apiFetch(`/api/v2/integrations/${encodeURIComponent(btn.dataset.disc)}`, { method: "DELETE" });
+        await rerender();
+      } catch (err) {
+        if (statusBox) statusBox.textContent = err.message || "Failed to disconnect integration.";
+      }
     });
   });
 }
@@ -983,7 +1036,7 @@ export async function renderSupportWorkspace(contentEl, rerender) {
       <form id="crm-support-form" style="display:grid;gap:12px;max-width:680px">
         <label class="field">
           <span>Subject</span>
-          <input class="input" name="subject" required maxlength="200" placeholder="e.g. Call audio delay on outbound campaign" />
+          <input class="input" name="subject" required minlength="3" maxlength="160" placeholder="e.g. Call audio delay on outbound campaign" />
         </label>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
           <label class="field">
@@ -1008,7 +1061,7 @@ export async function renderSupportWorkspace(contentEl, rerender) {
         </div>
         <label class="field">
           <span>Describe the issue</span>
-          <textarea class="input" name="description" rows="4" required maxlength="4000" placeholder="Include any call ID, phone number, or steps to reproduce..."></textarea>
+          <textarea class="input" name="description" rows="4" required minlength="10" maxlength="4000" placeholder="Include any call ID, phone number, or steps to reproduce (at least 10 characters)..."></textarea>
         </label>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
           <button class="btn btn-primary btn-voicely" type="submit" id="crm-support-submit">Submit Support Ticket</button>

@@ -13,7 +13,7 @@ from backend.supabase_store import get_saas_supabase, rows
 from backend.tenancy import require_org_context, require_superadmin
 from tenancy import AuthContext
 
-TicketCategory = Literal["general", "billing", "telephony", "technical", "bug"]
+TicketCategory = Literal["general", "billing", "telephony", "technical", "bug", "numbers", "voices"]
 TicketPriority = Literal["low", "normal", "high", "urgent"]
 TicketStatus = Literal["open", "in_progress", "waiting_customer", "resolved", "closed"]
 
@@ -57,8 +57,10 @@ class SupportStore:
                 found = rows(res)
                 if found:
                     rec = {**rec, **found[0]}
-            except Exception:
-                pass
+            except Exception as exc:
+                import os
+                if os.environ.get("ENVIRONMENT", "").strip().lower() in {"prod", "production"}:
+                    raise RuntimeError("Support ticket persistence failed") from exc
         with self._lock:
             self._tickets[rec["id"]] = rec
         return dict(rec)
@@ -202,15 +204,18 @@ async def create_support_ticket(
     body: CreateSupportTicketBody,
     ctx: AuthContext = Depends(require_org_context),
 ):
-    ticket = support_store.create_ticket(
-        org_id=str(ctx.org_id or ""),
-        user_id=ctx.user_id,
-        email=ctx.email or "unknown@voicelyai.in",
-        subject=body.subject,
-        description=body.description,
-        category=body.category,
-        priority=body.priority,
-    )
+    try:
+        ticket = support_store.create_ticket(
+            org_id=str(ctx.org_id or ""),
+            user_id=ctx.user_id,
+            email=ctx.email or "unknown@voicelyai.in",
+            subject=body.subject,
+            description=body.description,
+            category=body.category,
+            priority=body.priority,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     _notify_support_email(ticket)
     return {"ticket": ticket}
 
@@ -232,15 +237,18 @@ async def submit_public_support_ticket(body: PublicSupportTicketBody, request: R
 
     client_ip = (request.headers.get("X-Real-IP") or (request.client.host if request.client else "unknown")).strip()
     auth_rate_limiter.check_or_raise(f"support_public:{client_ip}", limit=10, window_seconds=300)
-    ticket = support_store.create_ticket(
-        org_id=None,
-        user_id=None,
-        email=body.email,
-        subject=body.subject,
-        description=body.description,
-        category=body.category,
-        priority=body.priority,
-    )
+    try:
+        ticket = support_store.create_ticket(
+            org_id=None,
+            user_id=None,
+            email=body.email,
+            subject=body.subject,
+            description=body.description,
+            category=body.category,
+            priority=body.priority,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     _notify_support_email(ticket)
     return {
         "ok": True,

@@ -750,6 +750,7 @@ async function renderAgents() {
     try {
       const created = await apiFetch("/api/agents/create-from-description", {
         method: "POST",
+        timeoutMs: 60000,
         body: JSON.stringify({
           description: fd.get("description"),
           use_cases: ["lead qualification", "appointment booking", "CRM summary"],
@@ -1703,21 +1704,23 @@ async function renderVoiceStudio() {
 
   document.getElementById("vs-clone-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const form = e.target;
+    const submitBtn = form.querySelector("button[type=submit]");
+    if (submitBtn) submitBtn.disabled = true;
     if (statusBox) statusBox.textContent = "Cloning your voice sample… this takes a few seconds.";
-    const fd = new FormData(e.target);
-    const token = localStorage.getItem("voicely-token") || "";
-    const resp = await fetch("/api/v2/voice-studio/clone", {
-      method: "POST",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: fd,
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      if (statusBox) statusBox.textContent = `Clone failed: ${data.detail || resp.statusText}`;
-      return;
+    const fd = new FormData(form);
+    try {
+      await apiFetch("/api/v2/voice-studio/clone", {
+        method: "POST",
+        body: fd,
+        timeoutMs: 60000,
+      });
+      if (statusBox) statusBox.textContent = "Voice cloned and added to your library!";
+      await renderVoiceStudio();
+    } catch (err) {
+      if (statusBox) statusBox.textContent = `Clone failed: ${err.message || "Unable to clone voice."}`;
+      if (submitBtn) submitBtn.disabled = false;
     }
-    if (statusBox) statusBox.textContent = "Voice cloned and added to your library!";
-    await renderVoiceStudio();
   });
 
   contentEl.querySelectorAll("[data-vs-lib-prev-vid]").forEach((btn) => {

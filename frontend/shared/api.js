@@ -75,10 +75,21 @@ export async function apiFetch(path, options = {}) {
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     const rawDetail = data.detail !== undefined ? data.detail : data.message;
-    const msg =
-      rawDetail && typeof rawDetail === "object"
-        ? (rawDetail.error || rawDetail.message || rawDetail.detail || JSON.stringify(rawDetail))
-        : (rawDetail || `HTTP ${resp.status}`);
+    let msg = `HTTP ${resp.status}`;
+    if (Array.isArray(rawDetail)) {
+      msg = rawDetail
+        .map((item) => {
+          if (typeof item === "string") return item;
+          const loc = Array.isArray(item?.loc) ? item.loc.filter((x) => x !== "body").join(".") : "";
+          const m = item?.msg || item?.message || "Invalid value";
+          return loc ? `${loc}: ${m}` : m;
+        })
+        .join("; ");
+    } else if (rawDetail && typeof rawDetail === "object") {
+      msg = rawDetail.error || rawDetail.message || rawDetail.detail || `Request failed (${resp.status})`;
+    } else if (rawDetail) {
+      msg = String(rawDetail);
+    }
     const err = new Error(msg);
     err.status = resp.status;
     throw err;
@@ -91,5 +102,6 @@ export function esc(s) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }

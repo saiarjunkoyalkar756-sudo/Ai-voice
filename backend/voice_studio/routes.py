@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from pydantic import BaseModel, Field
 
 from backend.security import auth_rate_limiter
-from backend.tenancy import require_org_context
+from backend.tenancy import require_org_context, require_org_roles
 from backend.voice_cloning import (
     create_clone_audit_log,
     create_consent_record,
@@ -161,7 +161,7 @@ async def get_library(ctx: AuthContext = Depends(require_org_context)):
 
 
 @router.post("/library")
-async def save_voice(body: SaveVoiceBody, ctx: AuthContext = Depends(require_org_context)):
+async def save_voice(body: SaveVoiceBody, ctx: AuthContext = Depends(require_org_roles({"owner", "admin"}))):
     if not ctx.org_id:
         raise HTTPException(status_code=400, detail="Org context required")
     if body.voice_type == "cloned":
@@ -177,7 +177,7 @@ async def save_voice(body: SaveVoiceBody, ctx: AuthContext = Depends(require_org
         language=body.language,
         accent=body.accent,
         consent_record_id=body.consent_record_id,
-        verification_status="verified" if body.voice_type != "cloned" else "pending",
+        verification_status="self_attested" if body.voice_type == "cloned" else "standard",
     )
     if body.voice_type == "cloned":
         create_clone_audit_log(ctx.org_id, "create", ctx.email, voice_profile_id=profile["id"])
@@ -185,7 +185,7 @@ async def save_voice(body: SaveVoiceBody, ctx: AuthContext = Depends(require_org
 
 
 @router.patch("/library/{profile_id}")
-async def patch_voice(profile_id: str, body: UpdateVoiceBody, ctx: AuthContext = Depends(require_org_context)):
+async def patch_voice(profile_id: str, body: UpdateVoiceBody, ctx: AuthContext = Depends(require_org_roles({"owner", "admin"}))):
     if not ctx.org_id:
         raise HTTPException(status_code=400, detail="Org context required")
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
@@ -196,7 +196,7 @@ async def patch_voice(profile_id: str, body: UpdateVoiceBody, ctx: AuthContext =
 
 
 @router.delete("/library/{profile_id}")
-async def delete_voice(profile_id: str, ctx: AuthContext = Depends(require_org_context)):
+async def delete_voice(profile_id: str, ctx: AuthContext = Depends(require_org_roles({"owner", "admin"}))):
     if not ctx.org_id:
         raise HTTPException(status_code=400, detail="Org context required")
     existing = get_profile(ctx.org_id, profile_id)
@@ -216,9 +216,13 @@ async def delete_voice(profile_id: str, ctx: AuthContext = Depends(require_org_c
     return {"status": "deleted"}
 
 
+MAX_CLONE_UPLOAD_BYTES = 15 * 1024 * 1024
+_UPLOAD_CHUNK_BYTES = 64 * 1024
+
+
 @router.post("/clone", status_code=201)
 async def clone_voice_upload(
-    ctx: AuthContext = Depends(require_org_context),
+    ctx: AuthContext = Depends(require_org_roles({"owner", "admin"})),
     name: str = Form(..., min_length=1, max_length=100),
     consent_record_id: str = Form(..., min_length=1),
     language: str = Form("te-IN"),
@@ -235,12 +239,25 @@ async def clone_voice_upload(
     filename = (file.filename or "sample.mp3").strip()
     ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
     if ext not in {".mp3", ".wav", ".m4a", ".ogg", ".webm"}:
+        await file.close()
         raise HTTPException(status_code=400, detail="Unsupported audio format. Upload MP3, WAV, M4A, OGG, or WEBM.")
-    audio_bytes = await file.read()
+
+    # Bounded chunked read: abort immediately once max upload size is exceeded
+    buf = bytearray()
+    try:
+        while True:
+            chunk = await file.read(_UPLOAD_CHUNK_BYTES)
+            if not chunk:
+                break
+            if len(buf) + len(chunk) > MAX_CLONE_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Audio sample exceeds 15 MB limit")
+            buf.extend(chunk)
+    finally:
+        await file.close()
+
+    audio_bytes = bytes(buf)
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Uploaded audio file is empty")
-    if len(audio_bytes) > 15 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Audio sample exceeds 15 MB limit")
 
     prov = get_tts_provider("elevenlabs")
     if prov is None or not hasattr(prov, "clone_voice"):
@@ -254,7 +271,7 @@ async def clone_voice_upload(
             remove_background_noise=remove_background_noise,
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Voice cloning failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Voice cloning provider error") from exc
 
     profile = create_profile(
         org_id=ctx.org_id,
@@ -264,7 +281,7 @@ async def clone_voice_upload(
         voice_type="cloned",
         language=language,
         consent_record_id=consent_record_id,
-        verification_status="verified",
+        verification_status="self_attested",
     )
     create_clone_audit_log(
         ctx.org_id,
@@ -277,9 +294,19 @@ async def clone_voice_upload(
 
 
 @router.post("/assign")
-async def assign_voice(body: AssignBody, ctx: AuthContext = Depends(require_org_context)):
+async def assign_voice(body: AssignBody, ctx: AuthContext = Depends(require_org_roles({"owner", "admin"}))):
     if not ctx.org_id:
         raise HTTPException(status_code=400, detail="Org context required")
+    try:
+        from agents_db import get_agent_row
+
+        agent = await get_agent_row(body.agent_id)
+        if agent and not ctx.is_superadmin and str(agent.get("org_id") or "") != str(ctx.org_id or ""):
+            raise HTTPException(status_code=404, detail="Agent not found")
+    except HTTPException:
+        raise
+    except Exception:
+        pass
     ok = assign_voice_to_agent(ctx.org_id, body.agent_id, body.voice_profile_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Voice profile not found or revoked")
@@ -292,7 +319,7 @@ async def get_consents(ctx: AuthContext = Depends(require_org_context)):
 
 
 @router.post("/clone/consent", status_code=201)
-async def create_consent(body: ConsentBody, request: Request, ctx: AuthContext = Depends(require_org_context)):
+async def create_consent(body: ConsentBody, request: Request, ctx: AuthContext = Depends(require_org_roles({"owner", "admin"}))):
     ip = (request.headers.get("X-Real-IP") or (request.client.host if request.client else "")).strip()
     ua = (request.headers.get("User-Agent") or "")[:200]
     rec = create_consent_record(
@@ -308,7 +335,7 @@ async def create_consent(body: ConsentBody, request: Request, ctx: AuthContext =
 
 
 @router.post("/clone/consent/{consent_id}/revoke")
-async def revoke_voice_consent(consent_id: str, ctx: AuthContext = Depends(require_org_context)):
+async def revoke_voice_consent(consent_id: str, ctx: AuthContext = Depends(require_org_roles({"owner", "admin"}))):
     ok = revoke_consent(str(ctx.org_id), consent_id, ctx.email)
     if not ok:
         raise HTTPException(status_code=404, detail="Consent record not found")

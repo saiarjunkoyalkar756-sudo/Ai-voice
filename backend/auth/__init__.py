@@ -196,6 +196,14 @@ class SessionManager:
         return False
 
 
+def _is_strict_persistence() -> bool:
+    env = os.environ.get("ENVIRONMENT", "").strip().lower()
+    backend = os.environ.get("SAAS_STORAGE_BACKEND", "").strip().lower()
+    if backend == "memory":
+        return False
+    return env in {"prod", "production"} or bool(os.environ.get("STRICT_PERSISTENCE", "").strip().lower() in {"1", "true", "yes"})
+
+
 class ApiKeyStore:
     """Tenant-scoped API keys (SHA-256 hashed at rest) with scopes, expiration, and IP restrictions."""
 
@@ -232,8 +240,9 @@ class ApiKeyStore:
         if sb:
             try:
                 sb.table("api_keys").insert(rec).execute()
-            except Exception:
-                pass
+            except Exception as exc:
+                if _is_strict_persistence():
+                    raise RuntimeError("API key persistence failed; refusing to report success") from exc
         with self._lock:
             self._keys[rec["id"]] = rec
         return {**{k: v for k, v in rec.items() if k != "key_hash"}, "api_key": raw}
@@ -259,19 +268,20 @@ class ApiKeyStore:
 
     def revoke_key(self, org_id: str, key_id: str) -> bool:
         found = False
-        with self._lock:
-            rec = self._keys.get(key_id)
-            if rec and rec["org_id"] == org_id:
-                rec["revoked"] = True
-                found = True
         sb = get_saas_supabase()
         if sb:
             try:
                 res = sb.table("api_keys").update({"revoked": True}).eq("org_id", org_id).eq("id", key_id).execute()
                 if sb_rows(res):
                     found = True
-            except Exception:
-                pass
+            except Exception as exc:
+                if _is_strict_persistence():
+                    raise RuntimeError("API key revocation persistence failed") from exc
+        with self._lock:
+            rec = self._keys.get(key_id)
+            if rec and rec["org_id"] == org_id:
+                rec["revoked"] = True
+                found = True
         return found
 
     def verify_key(
@@ -286,7 +296,12 @@ class ApiKeyStore:
         now = datetime.now(timezone.utc)
         candidates: list[dict[str, Any]] = []
         with self._lock:
-            candidates = [r for r in self._keys.values() if r["org_id"] == org_id and not r["revoked"] and r["key_hash"] == digest]
+            candidates = [
+                r for r in self._keys.values()
+                if r["org_id"] == org_id
+                and not r["revoked"]
+                and secrets.compare_digest(str(r.get("key_hash") or ""), digest)
+            ]
         if not candidates:
             sb = get_saas_supabase()
             if sb:
@@ -379,15 +394,18 @@ async def create_api_key(
     body: CreateApiKeyBody,
     ctx: AuthContext = Depends(require_org_roles({"owner", "admin"})),
 ):
-    return {
-        "api_key": api_key_store.create_key(
-            str(ctx.org_id or ""),
-            body.name,
-            scopes=body.scopes,
-            expires_in_days=body.expires_in_days,
-            ip_allowlist=body.ip_allowlist,
-        )
-    }
+    try:
+        return {
+            "api_key": api_key_store.create_key(
+                str(ctx.org_id or ""),
+                body.name,
+                scopes=body.scopes,
+                expires_in_days=body.expires_in_days,
+                ip_allowlist=body.ip_allowlist,
+            )
+        }
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.delete("/api-keys/{key_id}")
@@ -395,6 +413,10 @@ async def delete_api_key(
     key_id: str,
     ctx: AuthContext = Depends(require_org_roles({"owner", "admin"})),
 ):
-    if not api_key_store.revoke_key(str(ctx.org_id or ""), key_id):
+    try:
+        revoked = api_key_store.revoke_key(str(ctx.org_id or ""), key_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if not revoked:
         raise HTTPException(status_code=404, detail="API key not found")
     return {"revoked": True}

@@ -371,9 +371,9 @@ def test_subscription_lifecycle_cancellation_and_campaign_spend_cap() -> None:
         name="Capped Campaign",
         agent_id="agent-1",
         contacts=[
-            {"phone": "+919999000001", "name": "DNC"},
-            {"phone": "+919999000002", "name": "Lead 1"},
-            {"phone": "+919999000003", "name": "Lead 2"},
+            {"phone": "+919999000001", "name": "DNC", "consent_status": "granted"},
+            {"phone": "+919999000002", "name": "Lead 1", "consent_status": "granted"},
+            {"phone": "+919999000003", "name": "Lead 2", "consent_status": "granted"},
         ],
         max_spend_limit="25.00",
     )

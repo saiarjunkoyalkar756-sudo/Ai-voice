@@ -22,6 +22,28 @@ def _is_uuid(val: str) -> bool:
         return False
 
 
+ALLOWED_CONSENT_STATES: frozenset[str] = frozenset({"granted", "explicit", "opted_in", "verified"})
+
+
+def _mask_phone(phone: str) -> str:
+    s = str(phone or "").strip()
+    return f"***{s[-4:]}" if len(s) >= 4 else "***"
+
+
+def _canonical_phone(phone: str | None) -> str:
+    from phone_utils import is_valid_phone_number, normalize_phone_number
+
+    norm = normalize_phone_number(phone)
+    return norm if is_valid_phone_number(norm) else ""
+
+
+def _contact_consent_eligible(contact: dict[str, Any]) -> tuple[bool, str]:
+    status = str(contact.get("consent_status") or "").strip().lower()
+    if not status or status not in ALLOWED_CONSENT_STATES:
+        return False, "missing_or_invalid_consent"
+    return True, status
+
+
 class CampaignEngineStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -32,19 +54,42 @@ class CampaignEngineStore:
         with self._lock:
             s = self._dnc.setdefault(org_id, set())
             for p in phones:
-                s.add(p.strip())
+                raw = str(p or "").strip()
+                if not raw:
+                    continue
+                canon = _canonical_phone(raw)
+                s.add(canon or raw)
 
     def list_dnc(self, org_id: str) -> list[str]:
         with self._lock:
             return sorted(self._dnc.get(org_id, set()))
 
     def remove_dnc(self, org_id: str, phone: str) -> None:
+        raw = str(phone or "").strip()
+        canon = _canonical_phone(raw)
         with self._lock:
-            self._dnc.get(org_id, set()).discard(phone.strip())
+            s = self._dnc.get(org_id, set())
+            if canon:
+                s.discard(canon)
+            if raw:
+                s.discard(raw)
+            # Remove any legacy equivalent formats too
+            for existing in list(s):
+                if canon and _canonical_phone(existing) == canon:
+                    s.discard(existing)
 
     def is_dnc(self, org_id: str, phone: str) -> bool:
+        raw = str(phone or "").strip()
+        if not raw:
+            return False
+        canon = _canonical_phone(raw)
         with self._lock:
-            return phone.strip() in self._dnc.get(org_id, set())
+            dnc_set = self._dnc.get(org_id, set())
+            if raw in dnc_set or (canon and canon in dnc_set):
+                return True
+            if canon:
+                return any(_canonical_phone(existing) == canon for existing in dnc_set)
+            return False
 
     def create_campaign(
         self,
@@ -67,20 +112,34 @@ class CampaignEngineStore:
         from backend.billing import billing_store, dec_str, to_decimal
 
         cid = str(uuid.uuid4())
-        dnc_set = self._dnc.get(org_id, set())
         normalized_contacts = []
+        skipped_reasons: list[dict[str, str]] = []
         for c in contacts:
-            phone = str(c.get("phone") or "").strip()
-            if not phone:
+            raw_phone = str(c.get("phone") or "").strip()
+            if not raw_phone:
                 continue
-            consent_ok = str(c.get("consent_status") or "granted").lower() != "revoked"
-            status = "dnc_skipped" if (phone in dnc_set or not consent_ok) else "pending"
+            canon_phone = _canonical_phone(raw_phone)
+            consent_ok, consent_val = _contact_consent_eligible(c)
+            if not canon_phone:
+                status = "dnc_skipped"
+                skipped_reasons.append({"phone_masked": _mask_phone(raw_phone), "reason": "invalid_phone"})
+            elif self.is_dnc(org_id, canon_phone):
+                status = "dnc_skipped"
+                skipped_reasons.append({"phone_masked": _mask_phone(canon_phone), "reason": "dnc_listed"})
+            elif not consent_ok:
+                status = "dnc_skipped"
+                skipped_reasons.append({"phone_masked": _mask_phone(canon_phone), "reason": consent_val})
+            else:
+                status = "pending"
             normalized_contacts.append(
                 {
                     "id": str(uuid.uuid4()),
-                    "phone": phone,
+                    "phone": canon_phone or raw_phone,
                     "name": str(c.get("name") or "").strip(),
-                    "consent_status": str(c.get("consent_status") or "granted").lower(),
+                    "consent_status": consent_val if consent_ok else (str(c.get("consent_status") or "missing").strip().lower() or "missing"),
+                    "consent_source": str(c.get("consent_source") or "").strip(),
+                    "consent_at": str(c.get("consent_at") or "").strip(),
+                    "consent_purpose": str(c.get("consent_purpose") or "").strip(),
                     "variables": c.get("variables") or {},
                     "status": status,
                     "attempts": 0,
@@ -192,9 +251,19 @@ class CampaignEngineStore:
         allowed, sub_reason = billing_store.can_use_paid_calls(org_id)
         if not allowed:
             reasons.append(sub_reason)
-        eligible = [ct for ct in (snapshot.get("contacts") or []) if ct.get("status") == "pending"]
+        # Re-check canonical DNC & affirmative consent immediately at validation/dispatch
+        eligible = []
+        for ct in (snapshot.get("contacts") or []):
+            if ct.get("status") != "pending":
+                continue
+            canon = _canonical_phone(ct.get("phone"))
+            consent_ok, _ = _contact_consent_eligible(ct)
+            if not canon or self.is_dnc(org_id, canon) or not consent_ok:
+                ct["status"] = "dnc_skipped"
+                continue
+            eligible.append(ct)
         if not eligible:
-            reasons.append("No eligible non-DNC leads remain in campaign audience")
+            reasons.append("No eligible consented non-DNC leads remain in campaign audience")
         return len(reasons) == 0, reasons
 
     def _hydrate_org(self, org_id: str) -> None:

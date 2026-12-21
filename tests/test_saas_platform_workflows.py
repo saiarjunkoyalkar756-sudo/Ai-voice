@@ -157,8 +157,8 @@ def test_campaign_worker_and_usage_billing() -> None:
         name="Q4 Followup",
         agent_id="agent-1",
         contacts=[
-            {"phone": "+919999999999", "name": "DNC User"},
-            {"phone": "+918888888888", "name": "Valid User"},
+            {"phone": "+919999999999", "name": "DNC User", "consent_status": "granted"},
+            {"phone": "+918888888888", "name": "Valid User", "consent_status": "granted"},
         ],
     )
     campaign_engine_store.transition("org-camp", camp["id"], "running")

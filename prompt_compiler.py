@@ -256,13 +256,13 @@ def compile_system_prompt(
     prompt_budget = int(
         budget
         or live_config.get("system_prompt_token_budget")
-        or (1600 if live_config.get("_is_dynamic_db_agent") else DEFAULT_PROMPT_BUDGET)
+        or (2400 if live_config.get("_is_dynamic_db_agent") else DEFAULT_PROMPT_BUDGET)
     )
 
     is_dynamic = bool(live_config.get("_is_dynamic_db_agent"))
     layer_caps = dict(_LAYER_BUDGETS)
     if is_dynamic:
-        layer_caps.update({"safety": 140, "identity": 120, "business": 900, "directives": 260, "overlay": 80})
+        layer_caps.update({"safety": 160, "identity": 140, "business": 1800, "directives": 280, "overlay": 80})
 
     parts: list[str] = []
     for layer_name, raw in _build_layers(

@@ -122,7 +122,7 @@ def test_privacy_and_terms_cover_contact_phone_and_calling_terms(anon_client):
     privacy = anon_client.get("/privacy").text.lower()
     assert "phone number" in privacy
     assert "/contact" in privacy
-    assert "privacy@voicelyai.in" in privacy
+    assert "sales@voicelyai.in" in privacy
 
     terms = anon_client.get("/terms").text.lower()
     assert "terms of service" in terms

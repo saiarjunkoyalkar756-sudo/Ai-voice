@@ -7,6 +7,7 @@ from providers.base.stt_provider import BaseSTTProvider
 
 class DeepgramSTTProvider(BaseSTTProvider):
     name = "deepgram"
+    supports_streaming = False
     BASE_URL = "https://api.deepgram.com/v1/listen"
 
     def __init__(self) -> None:
