@@ -29,7 +29,49 @@
       "source": "/languages/explore",
       "destination": "/languages",
       "permanent": true
-    }
+    },
+    { "source": "/subpages/features.html", "destination": "/platform", "permanent": true },
+    { "source": "/subpages/features", "destination": "/platform", "permanent": true },
+    { "source": "/subpages/customers.html", "destination": "/customers", "permanent": true },
+    { "source": "/subpages/customers", "destination": "/customers", "permanent": true },
+    { "source": "/subpages/solutions.html", "destination": "/solutions", "permanent": true },
+    { "source": "/subpages/pricing.html", "destination": "/pricing", "permanent": true },
+    { "source": "/subpages/security.html", "destination": "/security", "permanent": true },
+    { "source": "/subpages/blog.html", "destination": "/blog", "permanent": true },
+    { "source": "/subpages/about.html", "destination": "/about", "permanent": true },
+    { "source": "/subpages/contact.html", "destination": "/contact", "permanent": true },
+    { "source": "/subpages/compare.html", "destination": "/compare", "permanent": true },
+    { "source": "/subpages/privacy.html", "destination": "/privacy", "permanent": true },
+    { "source": "/subpages/terms.html", "destination": "/terms", "permanent": true },
+    { "source": "/subpages/integrations.html", "destination": "/platform", "permanent": true },
+    { "source": "/subpages/download.html", "destination": "/demo", "permanent": true },
+    { "source": "/subpages/changelog.html", "destination": "/blog", "permanent": true },
+    { "source": "/subpages/solutions_recruiting.html", "destination": "/use-cases/cod-confirmation", "permanent": true },
+    { "source": "/subpages/solutions_founders.html", "destination": "/use-cases/emi-reminders", "permanent": true },
+    { "source": "/subpages/solutions_customer-success.html", "destination": "/use-cases/appointment-booking", "permanent": true },
+    { "source": "/subpages/solutions_sales.html", "destination": "/use-cases/lead-followup", "permanent": true },
+    { "source": "/subpages/solutions", "destination": "/solutions", "permanent": true },
+    { "source": "/subpages/pricing", "destination": "/pricing", "permanent": true },
+    { "source": "/subpages/security", "destination": "/security", "permanent": true },
+    { "source": "/subpages/blog", "destination": "/blog", "permanent": true },
+    { "source": "/subpages/about", "destination": "/about", "permanent": true },
+    { "source": "/subpages/contact", "destination": "/contact", "permanent": true },
+    { "source": "/subpages/compare", "destination": "/compare", "permanent": true },
+    { "source": "/subpages/privacy", "destination": "/privacy", "permanent": true },
+    { "source": "/subpages/terms", "destination": "/terms", "permanent": true },
+    { "source": "/subpages/integrations", "destination": "/platform", "permanent": true },
+    { "source": "/subpages/download", "destination": "/demo", "permanent": true },
+    { "source": "/subpages/changelog", "destination": "/blog", "permanent": true },
+    { "source": "/subpages/solutions_recruiting", "destination": "/use-cases/cod-confirmation", "permanent": true },
+    { "source": "/subpages/solutions_founders", "destination": "/use-cases/emi-reminders", "permanent": true },
+    { "source": "/subpages/solutions_customer-success", "destination": "/use-cases/appointment-booking", "permanent": true },
+    { "source": "/subpages/solutions_sales", "destination": "/use-cases/lead-followup", "permanent": true },
+    { "source": "/solutions/recruiting", "destination": "/use-cases/cod-confirmation", "permanent": true },
+    { "source": "/solutions/founders", "destination": "/use-cases/emi-reminders", "permanent": true },
+    { "source": "/solutions/customer-success", "destination": "/use-cases/appointment-booking", "permanent": true },
+    { "source": "/solutions/sales", "destination": "/use-cases/lead-followup", "permanent": true },
+    { "source": "/solutions/managers", "destination": "/solutions", "permanent": true },
+    { "source": "/solutions/product-teams", "destination": "/solutions", "permanent": true }
   ],
   "headers": [
     {
@@ -201,19 +243,19 @@
     },
     {
       "source": "/pricing",
-      "destination": "/subpages/pricing"
+      "destination": "/pricing.html"
     },
     {
       "source": "/features",
-      "destination": "/subpages/features"
+      "destination": "/platform.html"
     },
     {
       "source": "/integrations",
-      "destination": "/subpages/integrations"
+      "destination": "/platform.html"
     },
     {
       "source": "/compare",
-      "destination": "/subpages/compare"
+      "destination": "/compare.html"
     },
     {
       "source": "/changelog",
@@ -229,7 +271,7 @@
     },
     {
       "source": "/contact",
-      "destination": "/subpages/contact"
+      "destination": "/contact.html"
     },
     {
       "source": "/demo",
@@ -244,12 +286,20 @@
       "destination": "/terms.html"
     },
     {
+      "source": "/refund-policy",
+      "destination": "/refund-policy.html"
+    },
+    {
+      "source": "/cookie-policy",
+      "destination": "/cookie-policy.html"
+    },
+    {
       "source": "/security",
-      "destination": "/subpages/security"
+      "destination": "/security.html"
     },
     {
       "source": "/about",
-      "destination": "/subpages/about"
+      "destination": "/about.html"
     },
     {
       "source": "/careers",
@@ -257,11 +307,11 @@
     },
     {
       "source": "/blog",
-      "destination": "/subpages/blog"
+      "destination": "/blog.html"
     },
     {
       "source": "/customers",
-      "destination": "/subpages/customers"
+      "destination": "/customers.html"
     },
     {
       "source": "/solutions",

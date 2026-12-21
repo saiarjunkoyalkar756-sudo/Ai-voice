@@ -40,7 +40,10 @@ def test_agent_templates_voice_preview_and_number_lifecycle():
     assert "default_safety" in r_tpl.json()
 
     # Voice preview gracefully handles missing provider keys without faking audio
+    from secrets_manager import clear_secrets_cache
+
     prev_sarvam = os.environ.pop("SARVAM_API_KEY", None)
+    clear_secrets_cache()
     try:
         r_prev = client.post(
             "/api/v2/agents/voices/preview",
@@ -53,6 +56,7 @@ def test_agent_templates_voice_preview_and_number_lifecycle():
     finally:
         if prev_sarvam is not None:
             os.environ["SARVAM_API_KEY"] = prev_sarvam
+        clear_secrets_cache()
 
     # Phone number status, health check, confirmation on remove, and Sarvam test-call cooldown
     num_val = f"+9199{uuid.uuid4().int % 100000000:08d}"

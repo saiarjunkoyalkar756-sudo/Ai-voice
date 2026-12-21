@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Voice Studio · Voicely</title>
+<meta name="description" content="Voicely Voice Studio: explore, preview, create, and assign AI voices."/>
+<link rel="canonical" href="https://voicelyai.in/voice-studio"/>
+<meta name="robots" content="noindex, nofollow"/>
+<link rel="stylesheet" href="/shared/voicely-theme.css"/>
+</head>
+<body>
+<header class="v-header">
+  <div class="v-header-inner">
+    <a class="v-logo-badge" href="/" aria-label="Voicely home"><span class="v-logo-mark">V</span><span>Voicely</span></a>
+    <nav class="v-breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a><span>/</span><span>Voice Studio</span></nav>
+    <div class="v-header-actions">
+      <a class="v-btn-ghost" href="/crm">Workspace</a>
+    </div>
+  </div>
+</header>
+<main><section class="v-hero">
+  <div class="v-container">
+    <span class="v-eyebrow">Voice Studio</span>
+    <h1 class="v-hero-title">Explore &amp; Manage AI Voices</h1>
+    <p class="v-hero-sub">Preview multilingual voices, save profiles to your org library, and assign them to AI employees.</p>
+  </div>
+</section>
+<section class="v-section">
+  <div class="v-container">
+    <div id="vs-status" style="margin-bottom:12px;"></div>
+    <div class="v-card" style="margin-bottom:20px;">
+      <h2>Explore &amp; Preview Voices</h2>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+        <select id="vs-provider"><option value="">All Providers</option></select>
+        <input id="vs-lang" type="text" placeholder="Language (e.g. en, hi, te)" value="en"/>
+        <input id="vs-preview-text" type="text" value="Hello, welcome to Voicely AI." style="min-width:260px;"/>
+        <button id="vs-load-voices" type="button" class="v-btn-small">Load Voices</button>
+      </div>
+      <audio id="vs-audio" controls hidden style="width:100%;margin-bottom:10px;"></audio>
+      <ul id="vs-explore-list" class="v-list"><li class="v-list-empty">Click "Load Voices" to explore available provider voices.</li></ul>
+    </div>
+    <div class="v-card" style="margin-bottom:20px;">
+      <h2>Create Voice Profile</h2>
+      <form id="vs-create-form" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+        <input id="vs-name" required placeholder="Profile Name"/>
+        <input id="vs-form-provider" required placeholder="Provider (e.g. elevenlabs, cartesia, sarvam)"/>
+        <input id="vs-form-voice-id" placeholder="Provider Voice ID"/>
+        <input id="vs-form-lang" value="en-IN" placeholder="Language"/>
+        <button type="submit" class="v-btn-small">Save to Library</button>
+      </form>
+    </div>
+    <div class="v-card" style="max-height:420px;overflow-y:auto;">
+      <h2>My Voice Library</h2>
+      <ul id="voice-library" class="v-list"><li class="v-list-empty">Loading voices...</li></ul>
+      <div style="margin-top:12px;"><button id="refresh-voices" type="button" class="v-btn-small">Refresh</button></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="v-footer"><div class="v-container"><p>© 2026 Voicely AI. All rights reserved.</p></div></footer>
+<script src="/shared/site-nav.js" defer></script>
+<script>
+async function api(path, init = {}) {
+  const tok = localStorage.getItem("voicely-auth-token") || "";
+  const headers = { ...(init.headers || {}), "X-Voicely-App": "customer" };
+  if (tok) headers["Authorization"] = `Bearer ${tok}`;
+  const resp = await fetch(`/api/v2/voice-studio${path}`, { ...init, credentials: "include", headers });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({}));
+    throw new Error(err.detail || `API error ${resp.status}`);
+  }
+  return resp.json();
+}
+
+function setStatus(msg) {
+  document.getElementById("vs-status").textContent = msg;
+}
+
+async function loadLibrary() {
+  const el = document.getElementById("voice-library");
+  try {
+    const provs = await api("/providers");
+    const sel = document.getElementById("vs-provider");
+    sel.innerHTML = `<option value="">All Providers</option>` + (provs.providers || []).map((p) => `<option value="${p}">${p}</option>`).join("");
+    const lib = await api("/library");
+    el.innerHTML = "";
+    if (!lib.profiles || lib.profiles.length === 0) {
+      el.innerHTML = "<li class='v-list-empty'>No saved voices yet.</li>";
+      return;
+    }
+    for (const p of lib.profiles) {
+      const li = document.createElement("li");
+      li.className = "v-list-item";
+      li.innerHTML = `<span><strong>${p.name}</strong> (${p.provider} · ${p.language || "en"})</span>
+        <span>
+          <button type="button" class="v-btn-icon tiny" data-assign="${p.id}">Assign</button>
+          <button type="button" class="v-btn-icon tiny" data-del="${p.id}">Delete</button>
+        </span>`;
+      el.appendChild(li);
+    }
+    el.querySelectorAll("[data-assign]").forEach((b) => b.addEventListener("click", () => assignVoice(b.dataset.assign)));
+    el.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteVoice(b.dataset.del)));
+  } catch (e) {
+    el.innerHTML = `<li class='v-list-item v-list-item-error'>${e.message}</li>`;
+  }
+}
+
+async function exploreVoices() {
+  const p = document.getElementById("vs-provider").value;
+  const lang = document.getElementById("vs-lang").value.trim();
+  const qs = new URLSearchParams();
+  if (p) qs.set("provider", p);
+  if (lang) qs.set("language", lang);
+  const res = await api(`/voices?${qs.toString()}`);
+  const listEl = document.getElementById("vs-explore-list");
+  listEl.innerHTML = "";
+  const entries = res.provider ? [[res.provider, res.voices || []]] : Object.entries(res.providers || {});
+  let count = 0;
+  for (const [prov, voices] of entries) {
+    for (const v of (voices || []).slice(0, 15)) {
+      count++;
+      const vid = v.voice_id || v.id || "default";
+      const li = document.createElement("li");
+      li.className = "v-list-item";
+      li.innerHTML = `<span><strong>${v.name || vid}</strong> (${prov})</span>
+        <button type="button" class="v-btn-small" data-prev-prov="${prov}" data-prev-vid="${vid}">Preview</button>`;
+      listEl.appendChild(li);
+    }
+  }
+  if (!count) listEl.innerHTML = "<li class='v-list-empty'>No voices matched filter.</li>";
+  listEl.querySelectorAll("[data-prev-vid]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const text = document.getElementById("vs-preview-text").value || "Hello from Voicely AI.";
+      const out = await api("/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: b.dataset.prevProv, voice: b.dataset.prevVid, text, language: lang || "en" }),
+      });
+      if (out.audio_base64) {
+        const audio = document.getElementById("vs-audio");
+        audio.src = `data:audio/mpeg;base64,${out.audio_base64}`;
+        audio.hidden = false;
+        audio.play().catch(() => {});
+      }
+      setStatus(`Previewed ${b.dataset.prevProv}:${b.dataset.prevVid} (${out.status})`);
+    });
+  });
+}
+
+async function assignVoice(profileId) {
+  const agentId = prompt("Enter Agent ID:");
+  if (!agentId) return;
+  await api("/assign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ agent_id: agentId.trim(), voice_profile_id: profileId }),
+  });
+  setStatus("Voice assigned successfully.");
+}
+
+async function deleteVoice(profileId) {
+  if (!confirm("Delete this voice profile?")) return;
+  await api(`/library/${encodeURIComponent(profileId)}`, { method: "DELETE" });
+  await loadLibrary();
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  loadLibrary();
+  document.getElementById("refresh-voices")?.addEventListener("click", loadLibrary);
+  document.getElementById("vs-load-voices")?.addEventListener("click", () => exploreVoices().catch((e) => setStatus(e.message)));
+  document.getElementById("vs-create-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/library", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: document.getElementById("vs-name").value,
+        provider: document.getElementById("vs-form-provider").value,
+        provider_voice_id: document.getElementById("vs-form-voice-id").value || null,
+        language: document.getElementById("vs-form-lang").value || "en",
+      }),
+    });
+    setStatus("Voice profile saved.");
+    await loadLibrary();
+  });
+});
+</script>
+</body>
+</html>

@@ -64,7 +64,8 @@ def build_message(
     city: str = "",
     category: str = "",
 ) -> MIMEMultipart:
-    location_note = f" in {city}" if city else ""
+    clean_city = "" if city.strip().lower() in {"", "unclear", "unknown", "n/a", "none"} else city.strip()
+    location_note = f" in {clean_city}" if clean_city else ""
     cat_lower = category.lower()
     if "diagnostic" in cat_lower or "dental" in cat_lower or "imaging" in cat_lower or "clinic" in cat_lower:
         caller_type = "patients"

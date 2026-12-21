@@ -1,12 +1,4 @@
-{
-    auto_https disable_redirects
-}
-
-:80 {
-    redir https://{host}{uri} permanent
-}
-
-https://3.27.169.179, https://localhost, :443 {
+https://3.24.144.209, https://localhost, api.voicelyai.in, docs.voicelyai.in, voice.voicelyai.in, webhooks.voicelyai.in, :443 {
     tls internal
     encode gzip zstd
 
@@ -21,10 +13,12 @@ https://3.27.169.179, https://localhost, :443 {
     reverse_proxy voicely:8000 {
         header_up X-Forwarded-Proto https
         header_up X-Real-IP {remote_host}
+        header_up -X-Voicely-App
+        header_up -X-Forwarded-Host
     }
 }
 
-3.27.169.179.nip.io, 3-27-169-179.sslip.io, api-maruthi.pikachuhosting.online {
+3.24.144.209.nip.io, 3-24-144-209.sslip.io {
     encode gzip zstd
 
     header {
@@ -38,5 +32,7 @@ https://3.27.169.179, https://localhost, :443 {
     reverse_proxy voicely:8000 {
         header_up X-Forwarded-Proto https
         header_up X-Real-IP {remote_host}
+        header_up -X-Voicely-App
+        header_up -X-Forwarded-Host
     }
 }

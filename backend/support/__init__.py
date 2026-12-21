@@ -6,7 +6,7 @@ import threading
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from backend.supabase_store import get_saas_supabase, rows
@@ -169,6 +169,34 @@ async def list_support_tickets(ctx: AuthContext = Depends(require_org_context)):
     return {"tickets": support_store.list_org_tickets(str(ctx.org_id or ""))}
 
 
+def _notify_support_email(ticket: dict[str, Any]) -> None:
+    import os
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    try:
+        import email_service
+
+        notify_to = (
+            os.environ.get("SUPPORT_NOTIFY_EMAIL")
+            or os.environ.get("CONTACT_NOTIFY_EMAIL")
+            or os.environ.get("ADMIN_EMAIL")
+            or "sales@voicelyai.in"
+        ).strip()
+        subj = f"[Voicely Support Ticket] {ticket.get('subject', 'New Ticket')} ({ticket.get('priority', 'normal')})"
+        body_txt = (
+            f"New Voicely Support Ticket\n"
+            f"Ticket ID: {ticket.get('id', '-')}\n"
+            f"From: {ticket.get('email', '-')}\n"
+            f"Category: {ticket.get('category', 'general')}\n"
+            f"Priority: {ticket.get('priority', 'normal')}\n"
+            f"Subject: {ticket.get('subject', '-')}\n\n"
+            f"{ticket.get('description', '')}\n"
+        )
+        email_service.send_email(notify_to, subj, body_txt)
+    except Exception:
+        pass
+
+
 @router.post("/tickets", status_code=201)
 async def create_support_ticket(
     body: CreateSupportTicketBody,
@@ -183,6 +211,7 @@ async def create_support_ticket(
         category=body.category,
         priority=body.priority,
     )
+    _notify_support_email(ticket)
     return {"ticket": ticket}
 
 
@@ -198,7 +227,11 @@ async def get_support_ticket(
 
 
 @router.post("/public", status_code=201)
-async def submit_public_support_ticket(body: PublicSupportTicketBody):
+async def submit_public_support_ticket(body: PublicSupportTicketBody, request: Request):
+    from backend.security import auth_rate_limiter
+
+    client_ip = (request.headers.get("X-Real-IP") or (request.client.host if request.client else "unknown")).strip()
+    auth_rate_limiter.check_or_raise(f"support_public:{client_ip}", limit=10, window_seconds=300)
     ticket = support_store.create_ticket(
         org_id=None,
         user_id=None,
@@ -208,6 +241,7 @@ async def submit_public_support_ticket(body: PublicSupportTicketBody):
         category=body.category,
         priority=body.priority,
     )
+    _notify_support_email(ticket)
     return {
         "ok": True,
         "ticket_id": ticket["id"],

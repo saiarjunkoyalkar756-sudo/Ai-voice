@@ -197,7 +197,7 @@ export async function renderLeadsWorkspace(contentEl, rerender) {
         ${activities.map((a) => `<div class="card" style="padding:10px;margin-bottom:6px"><strong>${esc(a.activity_type || "note")}</strong> <span class="muted" style="font-size:12px">${esc(a.created_at || "")}</span><p style="margin:4px 0 0">${esc(a.summary)}</p></div>`).join("") || `<p class="muted">No logged activities yet.</p>`}`;
       document.getElementById("call-lead-sip-btn")?.addEventListener("click", async () => {
         const st = document.getElementById("lead-call-status");
-        if (st) st.textContent = `Dispatching call to ${lead.phone} via LiveKit SIP…`;
+        if (st) st.textContent = `Placing outbound call to ${lead.phone}…`;
         try {
           const res = await apiFetch("/api/call/single", {
             method: "POST",
@@ -221,6 +221,22 @@ export async function renderLeadsWorkspace(contentEl, rerender) {
 export async function renderConversationsWorkspace(contentEl) {
   const { calls = [] } = await apiFetch("/api/v2/calls");
   contentEl.innerHTML = `
+    <div class="card" id="live-calls-card" style="border-left:4px solid #10b981">
+      <div class="card-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="tag tag-ok">● LIVE</span>
+          <h3 style="margin:0">Active Calls &amp; Live Transcripts</h3>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <label style="font-size:12.5px;display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+            <input type="checkbox" id="live-transcript-toggle" checked /> Auto-refresh (3s)
+          </label>
+          <button type="button" class="btn btn-secondary btn-sm" id="live-transcript-refresh">Refresh</button>
+        </div>
+      </div>
+      <div id="live-calls-body" class="muted" style="font-size:13px">Checking active calls…</div>
+    </div>
+
     <div class="card">
       <div class="card-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
         <h3 style="margin:0">Conversations (${calls.length})</h3>
@@ -231,7 +247,7 @@ export async function renderConversationsWorkspace(contentEl) {
       </div>
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>Caller</th><th>Direction</th><th>Status</th><th>Duration</th><th>Summary</th><th>Transcript</th></tr></thead>
+          <thead><tr><th>Caller</th><th>Direction</th><th>Status</th><th>Duration</th><th>Summary</th><th>Transcript &amp; Audio</th></tr></thead>
           <tbody>
             ${calls.map((c, idx) => `
               <tr data-call-row data-q="${esc((c.caller_phone || c.phone_number || "") + " " + (c.summary || c.call_summary || ""))}">
@@ -254,6 +270,50 @@ export async function renderConversationsWorkspace(contentEl) {
       <div id="call-drawer-body"></div>
     </div>`;
 
+  async function refreshLiveCalls() {
+    const host = document.getElementById("live-calls-body");
+    if (!host) return false;
+    try {
+      const data = await apiFetch("/api/v2/calls/live");
+      const active = data.active_calls || [];
+      const tMap = data.transcripts || {};
+      if (!active.length) {
+        host.innerHTML = `<span class="muted">No live calls in progress right now. Real-time turns appear here automatically during active calls.</span>`;
+        return true;
+      }
+      host.innerHTML = active.map((ac) => {
+        const turns = tMap[ac.room_id] || [];
+        return `
+          <div style="border:1px solid var(--border,#e5e7eb);border-radius:10px;padding:10px 12px;margin-top:8px;background:var(--bg-subtle,rgba(0,0,0,.02))">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+              <strong>${esc(ac.caller_name || ac.phone || ac.room_id)}</strong>
+              <span class="tag tag-ok">Live · ${esc(ac.phone || "")}</span>
+            </div>
+            <div style="max-height:180px;overflow:auto;font-size:12.5px;display:flex;flex-direction:column;gap:4px">
+              ${turns.length ? turns.map((t) => `
+                <div><strong>${t.role === "user" ? "Customer" : "AI"}:</strong> ${esc(t.content || "")}</div>
+              `).join("") : `<span class="muted">Call connected — listening for speech…</span>`}
+            </div>
+          </div>`;
+      }).join("");
+    } catch {
+      host.textContent = "Unable to check live call stream.";
+    }
+    return true;
+  }
+
+  await refreshLiveCalls();
+  const liveTimer = setInterval(async () => {
+    const card = document.getElementById("live-calls-card");
+    if (!card || !document.body.contains(card)) {
+      clearInterval(liveTimer);
+      return;
+    }
+    const tog = document.getElementById("live-transcript-toggle");
+    if (tog && tog.checked) await refreshLiveCalls();
+  }, 3000);
+  document.getElementById("live-transcript-refresh")?.addEventListener("click", refreshLiveCalls);
+
   document.getElementById("calls-filter-phone")?.addEventListener("input", (e) => {
     const q = String(e.target.value || "").toLowerCase().trim();
     contentEl.querySelectorAll("[data-call-row]").forEach((tr) => {
@@ -265,15 +325,74 @@ export async function renderConversationsWorkspace(contentEl) {
   const drawerBody = document.getElementById("call-drawer-body");
   document.getElementById("call-drawer-close")?.addEventListener("click", () => { if (drawer) drawer.hidden = true; });
   contentEl.querySelectorAll("[data-call-idx]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const c = calls[Number(btn.dataset.callIdx)];
+    btn.addEventListener("click", async () => {
+      let c = calls[Number(btn.dataset.callIdx)];
       if (!c || !drawer || !drawerBody) return;
       drawer.hidden = false;
+      drawerBody.innerHTML = `<p class="muted">Loading full transcript &amp; recording…</p>`;
+      if (c.id && !c.transcript) {
+        try {
+          const detail = await apiFetch(`/api/calls/${encodeURIComponent(c.id)}`);
+          if (detail?.data) c = { ...c, ...detail.data };
+        } catch {}
+      }
+      const streamUrl = c.recording_stream_url || (c.id && (c.recording_url || c.room_id) ? `/api/calls/${encodeURIComponent(c.id)}/recording` : "");
+      const transcriptText = typeof c.transcript === "string"
+        ? c.transcript
+        : (c.transcript ? JSON.stringify(c.transcript, null, 2) : "No transcript available yet.");
+
       drawerBody.innerHTML = `
-        <p class="muted"><strong>Call ID:</strong> <code>${esc(c.id || "—")}</code> · <strong>Provider:</strong> ${esc(c.provider || "livekit")}</p>
-        ${c.recording_url ? `<audio controls style="width:100%;margin:10px 0" src="${esc(c.recording_url)}"></audio>` : `<p class="muted">No signed recording attached.</p>`}
+        <p class="muted"><strong>Call ID:</strong> <code>${esc(c.id || "—")}</code> · <strong>Duration:</strong> ${esc(c.duration_seconds || 0)}s</p>
+        ${streamUrl
+          ? `<audio id="crm-rec-audio" controls style="width:100%;margin:10px 0" src="${esc(streamUrl)}"></audio>`
+          : `<p class="muted">No recording attached for this call.</p>`}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px">
+          ${streamUrl ? `<button type="button" class="btn btn-primary btn-sm" id="btn-download-rec">Download Recording (.ogg)</button>` : ""}
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-download-txt">Download Transcript (.txt)</button>
+          <span id="rec-dl-status" class="muted" style="font-size:12px;align-self:center"></span>
+        </div>
         <p><strong>AI Summary:</strong> ${esc(c.summary || c.call_summary || "—")}</p>
-        <pre style="white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto;background:var(--bg-subtle,rgba(0,0,0,.03));padding:10px;border-radius:8px">${esc(typeof c.transcript === "string" ? c.transcript : JSON.stringify(c.transcript || "No transcript available", null, 2))}</pre>`;
+        <pre style="white-space:pre-wrap;font-size:12.5px;max-height:280px;overflow:auto;background:var(--bg-subtle,rgba(0,0,0,.03));padding:12px;border-radius:8px">${esc(transcriptText)}</pre>`;
+
+      drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+      document.getElementById("btn-download-rec")?.addEventListener("click", async () => {
+        const st = document.getElementById("rec-dl-status");
+        if (st) st.textContent = "Downloading recording…";
+        try {
+          const tok = localStorage.getItem("voicely-token") || "";
+          const res = await fetch(`${streamUrl}?download=1`, {
+            credentials: "include",
+            headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const objUrl = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = objUrl;
+          a.download = `voicely-call-${c.id || "recording"}.ogg`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+          if (st) st.textContent = "Recording downloaded.";
+        } catch (err) {
+          if (st) st.textContent = `Download unavailable: ${err.message}`;
+        }
+      });
+
+      document.getElementById("btn-download-txt")?.addEventListener("click", () => {
+        const content = `Voicely Call Transcript\nCall ID: ${c.id || "-"}\nPhone: ${c.caller_phone || c.phone_number || "-"}\nDuration: ${c.duration_seconds || 0}s\n\nSummary:\n${c.summary || c.call_summary || "-"}\n\nTranscript:\n${transcriptText}\n`;
+        const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = objUrl;
+        a.download = `voicely-transcript-${c.id || "call"}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+      });
     });
   });
 }
@@ -844,4 +963,101 @@ export async function renderCrmDirectoryWorkspace(contentEl, rerender) {
   contentEl.querySelectorAll("[data-del-company]").forEach((b) => b.addEventListener("click", async () => { await apiFetch(`/api/v2/crm/companies/${b.dataset.delCompany}`, { method: "DELETE" }); await rerender(); }));
   contentEl.querySelectorAll("[data-toggle-task]").forEach((b) => b.addEventListener("click", async () => { await apiFetch(`/api/v2/crm/tasks/${b.dataset.toggleTask}`, { method: "PATCH", body: JSON.stringify({ status: b.dataset.nextStatus }) }); await rerender(); }));
   contentEl.querySelectorAll("[data-del-task]").forEach((b) => b.addEventListener("click", async () => { await apiFetch(`/api/v2/crm/tasks/${b.dataset.delTask}`, { method: "DELETE" }); await rerender(); }));
+}
+
+export async function renderSupportWorkspace(contentEl, rerender) {
+  const { tickets = [] } = await apiFetch("/api/v2/support/tickets").catch(() => ({ tickets: [] }));
+  const statusTag = (st) => {
+    const s = String(st || "open").toLowerCase();
+    if (s === "resolved" || s === "closed") return "tag-success";
+    if (s === "in_progress" || s === "waiting_customer") return "tag-warn";
+    return "tag-info";
+  };
+  contentEl.innerHTML = `
+    <div class="card">
+      <div class="card-head-brand" style="margin-bottom:12px">
+        <span class="section-label">Help Desk</span>
+        <h3>Contact Voicely Support</h3>
+        <p class="muted" style="margin:4px 0 0">Report a calling issue, billing question, number setup request, or technical problem.</p>
+      </div>
+      <form id="crm-support-form" style="display:grid;gap:12px;max-width:680px">
+        <label class="field">
+          <span>Subject</span>
+          <input class="input" name="subject" required maxlength="200" placeholder="e.g. Call audio delay on outbound campaign" />
+        </label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+          <label class="field">
+            <span>Category</span>
+            <select class="input" name="category">
+              <option value="technical">Technical / Calling Issue</option>
+              <option value="billing">Billing &amp; Credits</option>
+              <option value="numbers">Phone Numbers</option>
+              <option value="voices">Voices &amp; Cloning</option>
+              <option value="general">General Question</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Priority</span>
+            <select class="input" name="priority">
+              <option value="normal">Normal</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+              <option value="low">Low</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Describe the issue</span>
+          <textarea class="input" name="description" rows="4" required maxlength="4000" placeholder="Include any call ID, phone number, or steps to reproduce..."></textarea>
+        </label>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-voicely" type="submit" id="crm-support-submit">Submit Support Ticket</button>
+          <span class="muted" id="crm-support-status" style="font-size:13px"></span>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-head-brand" style="margin-bottom:10px">
+        <span class="section-label">Ticket History</span>
+        <h3>Your Support Tickets (${tickets.length})</h3>
+      </div>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Subject</th><th>Category</th><th>Priority</th><th>Status</th><th>Created</th></tr></thead>
+        <tbody>
+          ${tickets.map((t) => `<tr>
+            <td><strong>${esc(t.subject)}</strong><div class="muted" style="font-size:12px;margin-top:2px">${esc(String(t.description || "").slice(0, 120))}</div></td>
+            <td>${esc(t.category || "general")}</td>
+            <td>${esc(t.priority || "normal")}</td>
+            <td><span class="tag ${statusTag(t.status)}">${esc(String(t.status || "open").replace(/_/g, " "))}</span></td>
+            <td class="muted">${esc(String(t.created_at || "").slice(0, 19).replace("T", " "))}</td>
+          </tr>`).join("") || `<tr><td colspan="5" class="muted">No support tickets raised yet.</td></tr>`}
+        </tbody>
+      </table></div>
+    </div>`;
+
+  document.getElementById("crm-support-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const btn = document.getElementById("crm-support-submit");
+    const status = document.getElementById("crm-support-status");
+    const fd = new FormData(form);
+    if (btn) btn.disabled = true;
+    if (status) status.textContent = "Submitting ticket…";
+    try {
+      await apiFetch("/api/v2/support/tickets", {
+        method: "POST",
+        body: JSON.stringify({
+          subject: String(fd.get("subject") || "").trim(),
+          category: String(fd.get("category") || "general"),
+          priority: String(fd.get("priority") || "normal"),
+          description: String(fd.get("description") || "").trim(),
+        }),
+      });
+      await rerender();
+    } catch (err) {
+      if (status) status.textContent = err.message || "Failed to submit ticket.";
+      if (btn) btn.disabled = false;
+    }
+  });
 }

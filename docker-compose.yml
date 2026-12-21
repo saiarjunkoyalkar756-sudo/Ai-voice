@@ -27,6 +27,11 @@ services:
       options:
         max-size: "50m"
         max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
 
   caddy:
     image: caddy:2-alpine
@@ -41,6 +46,16 @@ services:
       - caddy_config:/config
     depends_on:
       - voicely
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
 
 volumes:
   caddy_data:

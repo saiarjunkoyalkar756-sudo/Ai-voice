@@ -213,8 +213,12 @@ def _verification_base_url(request: Request) -> str:
 def api_register(body: RegisterBody, request: Request):
     import os
     from auth import is_admin_host, create_email_verify_token
+    from backend.security import auth_rate_limiter
     from org_store import set_user_email_verified
     from email_service import send_verification_email
+
+    client_ip = (request.headers.get("X-Real-IP") or (request.client.host if request.client else "unknown")).strip()
+    auth_rate_limiter.check_or_raise(f"register:{client_ip}", limit=50, window_seconds=300)
 
     if is_admin_host(request) or (body.app_context or "").strip().lower() == "admin":
         raise HTTPException(
@@ -356,16 +360,24 @@ def api_switch_org(body: SwitchOrgBody, request: Request, ctx: AuthContext = Dep
         org_id = org["id"]
     if not org_id:
         raise HTTPException(status_code=400, detail="org_id or org_code required")
+    from auth import is_admin_host, set_auth_cookie
+    preserved_scope = ctx.scope or ("admin" if ctx.is_superadmin and is_admin_host(request) else "customer")
     try:
-        token, org_id, role = _issue_token_for_user(user, org_id)
+        token, org_id, role = _issue_token_for_user(user, org_id, scope=preserved_scope)
     except ValueError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     from fastapi.responses import JSONResponse
-    from auth import set_auth_cookie
     from backend.auth import session_manager
 
-    refresh_tok = session_manager.issue_refresh_token(user["id"], user["email"], org_id, role, bool(user.get("is_superadmin", False)))
+    refresh_tok = session_manager.issue_refresh_token(
+        user["id"],
+        user["email"],
+        org_id,
+        role,
+        bool(user.get("is_superadmin", False)),
+        scope=preserved_scope,
+    )
     response = JSONResponse(
         {
             "access_token": token,
@@ -376,7 +388,7 @@ def api_switch_org(body: SwitchOrgBody, request: Request, ctx: AuthContext = Dep
             "organization": get_organization(org_id),
         }
     )
-    set_auth_cookie(response, token, request=request)
+    set_auth_cookie(response, token, request=request, is_admin_scope=(preserved_scope == "admin"))
     return response
 
 

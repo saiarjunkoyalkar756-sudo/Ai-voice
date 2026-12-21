@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import re
 
-DEFAULT_CARTESIA_TTS_MODEL = "sonic-3.5"
+DEFAULT_CARTESIA_TTS_MODEL = "sonic-latest"
 # Primary Cartesia voice (account-owned clone)
 DEFAULT_CARTESIA_VOICE_ID = "6cb25f72-380e-4d76-acc4-75d95df97ee9"
 NIVAS_VOICE_ALIAS = "nivas"

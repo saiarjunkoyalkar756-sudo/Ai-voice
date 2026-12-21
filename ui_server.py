@@ -105,7 +105,7 @@ app.add_middleware(
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-API-Settings-Token"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-API-Settings-Token", "X-Voicely-App"],
 )
 
 _PUBLIC_PATHS = {
@@ -130,6 +130,8 @@ _PUBLIC_PATHS = {
     "/contact",
     "/privacy",
     "/terms",
+    "/refund-policy",
+    "/cookie-policy",
     "/security",
     "/about",
     "/careers",
@@ -260,20 +262,48 @@ _LANDING_CSP = (
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     # CSRF origin guard for cookie-authenticated state-changing requests
+    from auth import AUTH_ADMIN_COOKIE_NAME
+    has_auth_cookie = bool(
+        request.cookies.get(AUTH_COOKIE_NAME) or request.cookies.get(AUTH_ADMIN_COOKIE_NAME)
+    )
+    _csrf_exempt_paths = {
+        "/api/auth/login",
+        "/api/auth/register",
+        "/api/auth/google",
+        "/api/auth/otp-login/verify",
+        "/api/auth/forgot-password/request",
+        "/api/auth/forgot-password/reset",
+        "/api/v2/auth/refresh",
+    }
+    _csrf_exempt_prefixes = (
+        "/api/webhooks/",
+        "/api/v2/webhooks/",
+        "/api/v2/leads/ingest/",
+        "/api/public/",
+        "/api/v2/support/public",
+    )
     if (
         request.method in {"POST", "PUT", "PATCH", "DELETE"}
-        and request.cookies.get(AUTH_COOKIE_NAME)
+        and has_auth_cookie
         and not request.headers.get("Authorization")
-        and not request.url.path.startswith("/api/webhooks/")
+        and not request.headers.get("X-Voicely-API-Key")
+        and not request.url.path.startswith(_csrf_exempt_prefixes)
+        and request.url.path not in _csrf_exempt_paths
     ):
-        origin = (request.headers.get("Origin") or "").strip().rstrip("/")
-        if origin:
-            from urllib.parse import urlparse
-            parsed_origin = urlparse(origin)
-            req_host = (request.headers.get("Host") or "").split(":")[0].lower()
-            origin_host = (parsed_origin.hostname or "").lower()
-            if origin not in ALLOWED_ORIGINS and origin_host != req_host:
-                return JSONResponse({"detail": "CSRF origin check failed"}, status_code=403)
+        origin = (request.headers.get("Origin") or request.headers.get("Referer") or "").strip().rstrip("/")
+        if not origin:
+            return JSONResponse({"detail": "CSRF Origin or Referer header required"}, status_code=403)
+        from urllib.parse import urlparse
+        parsed_origin = urlparse(origin)
+        req_host = (request.headers.get("Host") or "").split(":")[0].lower()
+        origin_host = (parsed_origin.hostname or "").lower()
+        allowed_hosts = {
+            urlparse(o).hostname.lower()
+            for o in ALLOWED_ORIGINS
+            if urlparse(o).hostname
+        }
+        if not origin_host or (origin not in ALLOWED_ORIGINS and origin_host not in allowed_hosts and origin_host != req_host):
+            return JSONResponse({"detail": "CSRF origin check failed"}, status_code=403)
 
     if (
         request.method in {"POST", "PUT", "PATCH", "DELETE"}
@@ -691,6 +721,7 @@ from dashboard_routes import router as dashboard_router
 from org_routes import router as org_router
 from platform_routes import router as platform_router
 from docs_routes import router as docs_router
+from docs_status_routes import router as docs_status_router
 from whatsapp_routes import router as whatsapp_router
 from whatsapp_chat_routes import router as whatsapp_chat_router
 
@@ -699,6 +730,7 @@ app.include_router(dashboard_router)
 app.include_router(org_router)
 app.include_router(platform_router)
 app.include_router(docs_router)
+app.include_router(docs_status_router)
 app.include_router(whatsapp_router)
 app.include_router(whatsapp_chat_router)
 
@@ -708,6 +740,7 @@ from backend.organizations import router as admin_org_router
 from backend.leads import router as leads_v2_router
 from backend.crm import router as crm_v2_router
 from backend.agents import router as agents_v2_router
+from backend.agents.ai_builder import builder_router as agent_builder_router
 from backend.calls import router as calls_v2_router
 from backend.analytics import router as analytics_v2_router
 from backend.knowledge import router as knowledge_v2_router
@@ -718,12 +751,16 @@ from backend.campaigns import router as campaigns_v2_router
 from backend.billing import router as billing_v2_router, admin_router as admin_billing_router, webhooks_router as payment_webhooks_router
 from backend.support import router as support_v2_router, admin_router as admin_support_router
 from backend.partners import router as partners_v2_router, admin_router as admin_partners_router
+from backend.providers.routes import router as admin_providers_router
+from backend.voice_studio import voice_studio_router
+from backend.whatsapp_cloud import router as whatsapp_cloud_router
 
 for _saas_router in (
     auth_v2_router,
     admin_org_router,
     leads_v2_router,
     crm_v2_router,
+    agent_builder_router,
     agents_v2_router,
     calls_v2_router,
     analytics_v2_router,
@@ -740,6 +777,9 @@ for _saas_router in (
     admin_support_router,
     partners_v2_router,
     admin_partners_router,
+    admin_providers_router,
+    voice_studio_router,
+    whatsapp_cloud_router,
 ):
     app.include_router(_saas_router)
 
@@ -750,6 +790,14 @@ async def _bootstrap_tenancy():
         ensure_bootstrap()
     except Exception as exc:
         logger.warning("Tenancy bootstrap skipped: %s", exc)
+    try:
+        from backend.billing import billing_store
+
+        counts = billing_store.hydrate_from_pg()
+        if any(counts.values()):
+            logger.info("[BILLING] Hydrated from Postgres: %s", counts)
+    except Exception as exc:
+        logger.warning("Billing hydration skipped: %s", exc)
 
 
 # ── API Endpoints ──────────────────────────────────────────────────────────────
@@ -844,7 +892,7 @@ async def google_auth(request: Request):
         raise HTTPException(status_code=401, detail=str(exc)) from exc
 
     from auth import resolve_app_context, set_auth_cookie
-    app_context = resolve_app_context(request, data.get("app_context"))
+    app_context = resolve_app_context(request, body.get("app_context"))
     if app_context == "admin":
         raise HTTPException(
             status_code=403,
@@ -904,7 +952,7 @@ async def get_login_page(request: Request):
     raise HTTPException(status_code=404, detail="Login page not found")
 
 @app.get("/api/config")
-async def api_get_config(user: str = Depends(require_auth)):
+async def api_get_config(_ctx=Depends(require_superadmin)):
     return sanitize_config_for_client(read_config())
 
 @app.api_route("/api/config", methods=["POST"])
@@ -949,7 +997,7 @@ class MainAgentSaveRequest(BaseModel):
 
 
 @app.get("/api/main-agent")
-async def api_get_main_agent(user: str = Depends(require_auth)):
+async def api_get_main_agent(_ctx=Depends(require_superadmin)):
     from config_store import main_agent_payload
     from system_control import get_agent_process_status
 
@@ -1058,11 +1106,13 @@ async def api_assistant_settings_catalog(user: str = Depends(require_auth)):
 
 
 @app.get("/api/assistants/{assistant_id}/settings")
-async def api_get_assistant_settings(assistant_id: str, user: str = Depends(require_auth)):
+async def api_get_assistant_settings(assistant_id: str, ctx=Depends(require_org_context)):
     from assistant_settings import catalog_payload, load_main_assistant_settings
 
     if assistant_id not in ("main", "default"):
-        return await _get_db_assistant_settings(assistant_id)
+        return await _get_db_assistant_settings(assistant_id, ctx)
+    if not ctx.is_superadmin or ctx.scope == "customer":
+        raise HTTPException(status_code=403, detail="Superadmin access required")
     settings = load_main_assistant_settings()
     return {
         "assistant_id": assistant_id,
@@ -1075,17 +1125,20 @@ async def api_get_assistant_settings(assistant_id: str, user: str = Depends(requ
 async def api_put_assistant_settings(
     assistant_id: str,
     body: dict,
-    user: str = Depends(require_auth),
+    ctx=Depends(require_org_roles({"owner", "admin"})),
 ):
     from assistant_settings import AssistantSettings, catalog_payload, save_main_assistant_settings
 
     if assistant_id not in ("main", "default"):
-        return await _put_db_assistant_settings(assistant_id, body)
+        return await _put_db_assistant_settings(assistant_id, body, ctx)
+    if not ctx.is_superadmin or ctx.scope == "customer":
+        raise HTTPException(status_code=403, detail="Superadmin access required")
 
     try:
         settings = AssistantSettings.model_validate(body.get("settings") or body)
     except Exception as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        logger.warning("Invalid assistant settings payload: %s", exc)
+        raise HTTPException(status_code=422, detail="Invalid assistant settings payload") from exc
 
     saved = save_main_assistant_settings(settings)
     invalidate_config_cache()
@@ -1102,7 +1155,7 @@ async def api_put_assistant_settings(
 async def api_apply_assistant_settings(
     assistant_id: str,
     body: dict | None = None,
-    user: str = Depends(require_auth),
+    ctx=Depends(require_org_roles({"owner", "admin"})),
 ):
     from assistant_settings import AssistantSettings, save_main_assistant_settings, touch_reload_signal
 
@@ -1111,10 +1164,12 @@ async def api_apply_assistant_settings(
         restart = bool(body.get("restart_agent", True))
 
     if assistant_id not in ("main", "default"):
-        result = await _put_db_assistant_settings(assistant_id, body or {})
-        if restart:
+        result = await _put_db_assistant_settings(assistant_id, body or {}, ctx)
+        if restart and ctx.is_superadmin and ctx.scope != "customer":
             result["restart"] = _try_kill_and_run_voice_agent()
         return result
+    if not ctx.is_superadmin or ctx.scope == "customer":
+        raise HTTPException(status_code=403, detail="Superadmin access required")
 
     raw_settings = (body or {}).get("settings")
     if raw_settings:
@@ -1193,7 +1248,7 @@ async def api_activate_lang_preset(
 async def api_toggle_lang_preset(
     preset_id: str,
     body: dict,
-    user: str = Depends(require_auth),
+    _ctx=Depends(require_superadmin),
 ):
     from lang_presets_store import set_preset_enabled
 
@@ -1201,16 +1256,23 @@ async def api_toggle_lang_preset(
     try:
         preset = set_preset_enabled(preset_id, enabled)
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail="Language preset not found") from exc
     return {"success": True, "preset": preset}
 
 
-async def _get_db_assistant_settings(agent_id: str):
+async def _get_db_assistant_settings(agent_id: str, ctx=None):
     import agents_db
     from assistant_settings import AssistantSettings, catalog_payload, settings_from_flat_config
 
     try:
+        row = await agents_db.get_agent_row(agent_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        if ctx is not None and not ctx.is_superadmin and str(row.get("org_id") or "") != str(ctx.org_id or ""):
+            raise HTTPException(status_code=403, detail="Agent does not belong to this workspace")
         full = await agents_db.get_agent_config(agent_id)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise _agents_db_error(exc) from exc
     if not full:
@@ -1241,12 +1303,17 @@ async def _get_db_assistant_settings(agent_id: str):
     }
 
 
-async def _put_db_assistant_settings(agent_id: str, body: dict):
+async def _put_db_assistant_settings(agent_id: str, body: dict, ctx=None):
     import agents_db
     from agent_models import AgentUpdate, ConversationalFlowUpdate, FlowSection
     from assistant_settings import AssistantSettings, flat_updates_from_settings
 
     try:
+        row = await agents_db.get_agent_row(agent_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        if ctx is not None and not ctx.is_superadmin and str(row.get("org_id") or "") != str(ctx.org_id or ""):
+            raise HTTPException(status_code=403, detail="Agent does not belong to this workspace")
         raw = body.get("settings") or body
         settings = AssistantSettings.model_validate(raw)
         flat = flat_updates_from_settings(settings)
@@ -1293,8 +1360,10 @@ def _agents_db_error(exc: Exception) -> HTTPException:
             status = 503
         elif exc.code == "not_found":
             status = 404
-        return HTTPException(status_code=status, detail={"success": False, "error": str(exc), "code": exc.code})
-    return HTTPException(status_code=500, detail={"success": False, "error": str(exc), "code": "internal_error"})
+        logger.warning("AgentsDbError (%s): %s", exc.code, exc)
+        return HTTPException(status_code=status, detail={"success": False, "error": "Database operation failed", "code": exc.code})
+    logger.exception("Unhandled agents DB error: %s", exc)
+    return HTTPException(status_code=500, detail={"success": False, "error": "Internal server error", "code": "internal_error"})
 
 
 def _agent_ok(data, **extra):
@@ -2247,8 +2316,8 @@ async def _download_recording_bytes(sb, recording_url: str | None, room_id: str 
 
 
 @app.get("/api/calls/{call_id}/recording")
-async def api_stream_call_recording(call_id: str, user: str = Depends(require_auth_media)):
-    """Stream recording through the dashboard origin (fixes browser CORS on <audio>)."""
+async def api_stream_call_recording(call_id: str, download: bool = False, user: str = Depends(require_auth_media)):
+    """Stream or download recording through the dashboard origin (fixes browser CORS on <audio>)."""
     _apply_supabase_env_safe()
     import db
 
@@ -2260,13 +2329,17 @@ async def api_stream_call_recording(call_id: str, user: str = Depends(require_au
         sb = await db.get_supabase()
         room_id = row.get("room_id") or str(call_id).replace("recovered-", "")
         audio_bytes = await _download_recording_bytes(sb, row.get("recording_url"), room_id)
+        safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(call_id)) or "recording"
+        headers = {
+            "Cache-Control": "private, max-age=3600",
+            "Accept-Ranges": "bytes",
+        }
+        if download:
+            headers["Content-Disposition"] = f'attachment; filename="voicely-call-{safe_id}.ogg"'
         return Response(
             content=audio_bytes,
             media_type="audio/ogg",
-            headers={
-                "Cache-Control": "private, max-age=3600",
-                "Accept-Ranges": "bytes",
-            },
+            headers=headers,
         )
     except HTTPException:
         raise
@@ -2377,12 +2450,15 @@ async def api_get_transcript(log_id: str, user: str = Depends(require_auth)):  #
         return PlainTextResponse(content=text, media_type="text/plain",
                                  headers={"Content-Disposition": f"attachment; filename=transcript_{log_id}.txt"})
     except Exception as e:
-        return PlainTextResponse(content=f"Error: {e}", status_code=500)
+        logger.error("Transcript download error for %s: %s", log_id, e)
+        return PlainTextResponse(content="Error fetching transcript.", status_code=500)
 
-async def _fetch_all_bookings_payload() -> list:
+async def _fetch_all_bookings_payload(ctx=None) -> list:
     import db
+    org_id = str(getattr(ctx, "org_id", "") or "") or None
+    is_sa = bool(getattr(ctx, "is_superadmin", False)) and getattr(ctx, "scope", None) != "customer"
     appointments = await _clean_bookings_payload(
-        (await db.fetch_bookings()) + (await db.fetch_local_appointments())
+        (await db.fetch_bookings()) + (await db.fetch_local_appointments(org_id=org_id, is_superadmin=is_sa))
     )
     site_visits = await _clean_bookings_payload(await db.fetch_site_visits())
     merged: list[dict] = []
@@ -2402,7 +2478,7 @@ async def api_get_bookings(ctx=Depends(require_org_context)):
     read_config()
     _apply_supabase_env_safe()
     try:
-        return await _fetch_all_bookings_payload()
+        return await _fetch_all_bookings_payload(ctx)
     except Exception as e:
         logger.error(f"Error fetching bookings: {e}")
         return []
@@ -3008,9 +3084,11 @@ async def api_call_single(request: Request, ctx=Depends(require_org_roles({"owne
     import uuid
     from backend.billing import BillingError, billing_store
     from backend.campaigns import campaign_engine_store
+    from backend.security import auth_rate_limiter
 
     data = await request.json()
     org_id = str(ctx.org_id or "")
+    auth_rate_limiter.check_or_raise(f"call_single:{org_id or ctx.user_id}", limit=30, window_seconds=60)
     from backend.governance import governance_store
 
     blocked, block_reason = governance_store.is_outbound_blocked(org_id)
@@ -3108,7 +3186,9 @@ async def api_call_bulk(request: Request, ctx=Depends(require_org_context)):
     import random
     import uuid
     from livekit import api as lkapi
+    from backend.security import auth_rate_limiter
 
+    auth_rate_limiter.check_or_raise(f"call_bulk:{str(ctx.org_id or ctx.user_id)}", limit=10, window_seconds=60)
     data = await request.json()
     bulk_agent_id = await _resolve_call_agent_id(data.get("agent_id"), ctx)
     campaign_name = (data.get("campaign_name") or "").strip()
@@ -3305,41 +3385,68 @@ async def api_campaign_not_lifted_csv(campaign_id: str, user: str = Depends(requ
 
 @app.get("/api/demo-token")
 async def api_demo_token(request: Request, agent_id: str | None = Query(default=None)):
-    """Generate a LiveKit room + access token for browser-based demo call (optionally agent-scoped)."""
+    """Generate a short-lived LiveKit room + access token for browser-based demo call."""
     import agents_db
     from auth import get_auth_context_from_request
+    from backend.security import auth_rate_limiter
+
+    ctx = get_auth_context_from_request(request)
+    client_ip = (request.headers.get("X-Real-IP") or (request.client.host if request.client else "unknown")).strip()
+    auth_rate_limiter.check_or_raise(f"demo_token:{client_ip}:{ctx.user_id}", limit=10, window_seconds=60)
 
     agent_summary: dict[str, Any] | None = None
     extra_meta: dict[str, Any] = {"is_demo": True}
     resolved_agent_id: str | None = None
 
     if agent_id and agent_id.strip():
-        ctx = get_auth_context_from_request(request)
         resolved_agent_id = agent_id.strip()
         row = await agents_db.get_agent_row(resolved_agent_id)
         if not row:
             raise HTTPException(status_code=404, detail="Agent not found")
         if not ctx.is_superadmin and str(row.get("org_id") or "") != str(ctx.org_id or ""):
             raise HTTPException(status_code=403, detail="Agent does not belong to this workspace")
-        cfg = None
         langs = row.get("languages") or ["en-in"]
+        row_meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        biz_name = str(row_meta.get("business_name") or "").strip()
+        if not biz_name:
+            raw_name = str(row.get("name") or "")
+            for sep in (" — ", " - ", " from "):
+                if sep in raw_name:
+                    parts = [p.strip() for p in raw_name.split(sep, 1) if p.strip()]
+                    if len(parts) == 2:
+                        biz_name = parts[1]
+                        break
+        cfg_version = str(row_meta.get("config_version") or row.get("updated_at") or "")[:19]
         agent_summary = {
             "id": str(row.get("id") or resolved_agent_id),
             "name": str(row.get("name") or "AI Employee"),
+            "business_name": biz_name,
             "purpose": str(row.get("purpose") or row.get("description") or "AI Voice Employee"),
             "language": langs[0] if isinstance(langs, list) and langs else str(langs),
             "tts_provider": str(row.get("tts_provider") or "sarvam"),
             "tts_voice_id": str(row.get("tts_voice_id") or "kavya"),
             "greeting": str(row.get("welcome_message") or ""),
+            "config_version": cfg_version,
         }
         extra_meta.update(
             {
                 "org_id": str(ctx.org_id or ""),
                 "agent_name": agent_summary["name"],
+                "business_name": biz_name,
+                "config_version": cfg_version,
+                "prompt_template_version": "v2-isolated",
                 "language": agent_summary["language"],
                 "tts_provider": agent_summary["tts_provider"],
                 "tts_voice_id": agent_summary["tts_voice_id"],
             }
+        )
+        logger.info(
+            "[DEMO-TOKEN] agent_id=%s tenant_id=%s config_version=%s assistant_name=%s business_name=%s",
+            resolved_agent_id,
+            str(ctx.org_id or "-"),
+            cfg_version or "-",
+            agent_summary["name"],
+            biz_name or "-",
         )
         try:
             from backend.knowledge import knowledge_store
@@ -3375,19 +3482,20 @@ async def api_demo_token(request: Request, agent_id: str | None = Query(default=
             .with_identity(f"demo-{resolved_agent_id[:8] if resolved_agent_id else 'user'}") \
             .with_name("Demo Caller") \
             .with_grants(VideoGrants(room_join=True, room=room_name)) \
-            .with_ttl(timedelta(seconds=3600)) \
+            .with_ttl(timedelta(seconds=300)) \
             .to_jwt()
 
-        from livekit import api as lkapi
-        lk = create_livekit_api(url=livekit_url, api_key=api_key, api_secret=api_secret)
-        await lk.agent_dispatch.create_dispatch(
-            lkapi.CreateAgentDispatchRequest(
-                agent_name=_livekit_agent_name(),
-                room=room_name,
-                metadata=_build_dispatch_metadata("demo", agent_id=resolved_agent_id, **extra_meta),
+        if resolved_agent_id:
+            from livekit import api as lkapi
+            lk = create_livekit_api(url=livekit_url, api_key=api_key, api_secret=api_secret)
+            await lk.agent_dispatch.create_dispatch(
+                lkapi.CreateAgentDispatchRequest(
+                    agent_name=_livekit_agent_name(),
+                    room=room_name,
+                    metadata=_build_dispatch_metadata("demo", agent_id=resolved_agent_id, **extra_meta),
+                )
             )
-        )
-        await lk.aclose()
+            await lk.aclose()
         payload: dict[str, Any] = {"token": token, "room": room_name, "url": livekit_url}
         if agent_summary is not None:
             payload["agent"] = agent_summary
@@ -3395,8 +3503,8 @@ async def api_demo_token(request: Request, agent_id: str | None = Query(default=
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Demo token error: {e}")
-        return {"error": str(e)}
+        logger.error("Demo token error: %s", e)
+        raise HTTPException(status_code=500, detail="Unable to initialize demo session") from e
 
 @app.get("/demo", response_class=HTMLResponse)
 async def get_demo_page():
@@ -3471,8 +3579,8 @@ except ImportError:
 
 
 @app.get("/live-test", response_class=HTMLResponse, include_in_schema=False)
-def live_test_monitor_page():
-    """Local-only live call monitor for laptop testing (no Supabase)."""
+def live_test_monitor_page(_ctx=Depends(require_superadmin)):
+    """Superadmin-only live call monitor."""
     path = os.path.join(FRONTEND_DIR, "live-monitor.html")
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="live-monitor.html not found")
@@ -3481,7 +3589,7 @@ def live_test_monitor_page():
 
 
 @app.get("/api/health/active-calls")
-def health_active_calls():
+def health_active_calls(_ctx=Depends(require_superadmin)):
     """Deploy-drain probe (plan 07-001). Returns process-local active LiveKit rooms."""
     try:
         from engine.active_calls import get_registry
@@ -3489,7 +3597,8 @@ def health_active_calls():
         snap = get_registry().snapshot()
         return JSONResponse(snap)
     except Exception as exc:
-        return JSONResponse({"active": 0, "calls": [], "drain_ready": True, "error": str(exc)})
+        logger.warning("health_active_calls error: %s", exc)
+        return JSONResponse({"active": 0, "calls": [], "drain_ready": True})
 
 
 @app.get("/health")
@@ -3858,7 +3967,11 @@ class PublicContactRequest(BaseModel):
 
 
 @app.post("/api/public/contact")
-async def submit_public_contact(payload: PublicContactRequest):
+async def submit_public_contact(payload: PublicContactRequest, request: Request):
+    from backend.security import auth_rate_limiter
+
+    client_ip = (request.headers.get("X-Real-IP") or (request.client.host if request.client else "unknown")).strip()
+    auth_rate_limiter.check_or_raise(f"public_contact:{client_ip}", limit=10, window_seconds=300)
     name = (payload.name or "").strip()[:120]
     email = (payload.email or "").strip()[:160]
     phone = (payload.phone or "").strip()[:40]
@@ -3875,13 +3988,47 @@ async def submit_public_contact(payload: PublicContactRequest):
             "phone": phone,
             "company": (payload.company or "").strip()[:120],
             "call_volume": (payload.call_volume or "").strip()[:80],
+            "message": (payload.message or "").strip()[:1000],
             "created_at": now_utc().isoformat(),
         }
         with open(log_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception:
         logger.warning("Failed writing demo_requests log cleanly")
+    try:
+        import email_service
+        notify_to = (
+            os.environ.get("CONTACT_NOTIFY_EMAIL")
+            or os.environ.get("ADMIN_EMAIL")
+            or "sales@voicelyai.in"
+        ).strip()
+        subj = f"[Voicely Demo Request {ref_id}] {name} ({entry.get('company') or 'Direct'})"
+        body_txt = (
+            f"New Voicely Demo / Contact Request\n"
+            f"Ref: {ref_id}\nName: {name}\nCompany: {entry.get('company') or '-'}\n"
+            f"Email: {email}\nPhone: {phone}\nVolume/Use Case: {entry.get('call_volume') or '-'}\n"
+            f"Notes: {entry.get('message') or '-'}\n"
+        )
+        email_service.send_email(notify_to, subj, body_txt)
+    except Exception as exc:
+        logger.warning("Contact notification email failed: %s", exc)
     return {"ok": True, "contact_id": ref_id}
+
+
+@app.get("/api/admin/demo-requests")
+async def list_admin_demo_requests(_ctx=Depends(require_superadmin)):
+    log_path = os.path.join(BASE_DIR, "data", "demo_requests.jsonl")
+    items = []
+    if os.path.exists(log_path):
+        try:
+            with open(log_path, "r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line:
+                        items.append(json.loads(line))
+        except Exception:
+            pass
+    return {"requests": list(reversed(items[-200:]))}
 
 
 @app.get("/languages", response_class=HTMLResponse)
@@ -3894,6 +4041,8 @@ async def submit_public_contact(payload: PublicContactRequest):
 @app.get("/blog", response_class=HTMLResponse)
 @app.get("/privacy", response_class=HTMLResponse)
 @app.get("/terms", response_class=HTMLResponse)
+@app.get("/refund-policy", response_class=HTMLResponse)
+@app.get("/cookie-policy", response_class=HTMLResponse)
 @app.get("/thank-you", response_class=HTMLResponse)
 async def get_marketing_page(request: Request):
     marketing_slug = request.url.path.strip("/")
@@ -3953,6 +4102,14 @@ async def custom_http_exception_handler(request: Request, exc: StarletteHTTPExce
                 with open(page_404, "r", encoding="utf-8") as fh:
                     return HTMLResponse(content=fh.read(), status_code=404)
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
+@app.get("/voice-studio", response_class=HTMLResponse)
+async def get_voice_studio_page(request: Request):
+    served = _serve_spa_html("voice-studio.html")
+    if served is not None:
+        return served
+    raise HTTPException(status_code=404, detail="Voice Studio not found")
 
 
 @app.get("/admin", response_class=HTMLResponse)

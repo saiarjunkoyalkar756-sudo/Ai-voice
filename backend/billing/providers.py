@@ -537,6 +537,19 @@ class RazorpayBillingProvider(BillingProvider):
                 "checkout_url": None,
                 "limitation": "RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET not configured.",
             }
+        if checkout_type == "subscription" and plan_code and customer_id:
+            plan_env = os.environ.get(f"RAZORPAY_PLAN_{plan_code.upper()}", "").strip()
+            if plan_env:
+                sub = self.create_subscription(org_id, plan_code, customer_id, idempotency_key=idempotency_key)
+                return {
+                    "provider": self.provider_name,
+                    "configured": True,
+                    "key_id": self._key_id(),
+                    "subscription_id": sub["provider_subscription_id"],
+                    "checkout_url": sub.get("short_url"),
+                    "currency": currency if currency in {"INR", "USD"} else "INR",
+                    "mode": "razorpay_subscription_checkout",
+                }
         if amount is None or amount <= Decimal("0"):
             raise PaymentProviderError("Order amount must be positive")
         cur = currency if currency in {"INR", "USD"} else "INR"

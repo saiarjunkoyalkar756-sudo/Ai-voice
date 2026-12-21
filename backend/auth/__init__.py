@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import json
+import os
 import secrets
 import threading
 import uuid
@@ -22,6 +24,34 @@ def _hash_token(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+_REFRESH_TTL_S = 30 * 24 * 3600
+_JTI_TTL_S = 25 * 3600
+_USER_REVOKE_TTL_S = 31 * 24 * 3600
+
+
+_REDIS_CLIENT = None
+_REDIS_URL_CACHED = ""
+
+
+def _shared_redis():
+    global _REDIS_CLIENT, _REDIS_URL_CACHED
+    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("ENVIRONMENT", "").strip().lower() == "test":
+        return None
+    url = os.environ.get("REDIS_URL", "").strip()
+    if not url:
+        return None
+    if _REDIS_CLIENT is not None and _REDIS_URL_CACHED == url:
+        return _REDIS_CLIENT
+    try:
+        import redis  # type: ignore
+
+        _REDIS_CLIENT = redis.Redis.from_url(url, socket_connect_timeout=1, socket_timeout=1, decode_responses=True)
+        _REDIS_URL_CACHED = url
+        return _REDIS_CLIENT
+    except Exception:
+        return None
+
+
 class SessionManager:
     """In-memory + DB-compatible session, JTI revocation, & refresh-token store."""
 
@@ -31,51 +61,108 @@ class SessionManager:
         self._revoked_jtis: set[str] = set()
         self._user_revoked_before: dict[str, int] = {}
 
-    def issue_refresh_token(self, user_id: str, email: str, org_id: str | None, role: str, is_superadmin: bool) -> str:
+    def issue_refresh_token(
+        self,
+        user_id: str,
+        email: str,
+        org_id: str | None,
+        role: str,
+        is_superadmin: bool,
+        scope: str | None = None,
+    ) -> str:
         raw = secrets.token_urlsafe(36)
         digest = _hash_token(raw)
+        rec = {
+            "user_id": user_id,
+            "email": email,
+            "org_id": org_id,
+            "role": role,
+            "is_superadmin": is_superadmin,
+            "scope": scope or ("admin" if is_superadmin else "customer"),
+            "expires_at": datetime.now(timezone.utc) + timedelta(days=30),
+            "revoked": False,
+        }
         with self._lock:
-            self._refresh_tokens[digest] = {
-                "user_id": user_id,
-                "email": email,
-                "org_id": org_id,
-                "role": role,
-                "is_superadmin": is_superadmin,
-                "expires_at": datetime.now(timezone.utc) + timedelta(days=30),
-                "revoked": False,
-            }
+            self._refresh_tokens[digest] = rec
+        r = _shared_redis()
+        if r is not None:
+            try:
+                r.setex(
+                    f"voicely:sess:refresh:{digest}",
+                    _REFRESH_TTL_S,
+                    json.dumps({**rec, "expires_at": rec["expires_at"].isoformat()}),
+                )
+            except Exception:
+                pass
         return raw
 
     def rotate_refresh_token(self, raw_refresh: str) -> tuple[str, str]:
         digest = _hash_token(raw_refresh)
+        redis_client = _shared_redis()
         with self._lock:
             rec = self._refresh_tokens.get(digest)
+            if not rec and redis_client is not None:
+                try:
+                    raw = redis_client.get(f"voicely:sess:refresh:{digest}")
+                    if raw:
+                        rec = json.loads(raw)
+                        rec["expires_at"] = datetime.fromisoformat(str(rec["expires_at"]))
+                except Exception:
+                    rec = None
             if not rec or rec["revoked"] or rec["expires_at"] < datetime.now(timezone.utc):
                 raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
             rec["revoked"] = True
+            token_scope = rec.get("scope") or ("admin" if rec["is_superadmin"] else "customer")
             access = create_access_token(
                 rec["email"],
                 user_id=rec["user_id"],
                 org_id=rec["org_id"],
                 role=rec["role"],
                 is_superadmin=rec["is_superadmin"],
+                scope=token_scope,
             )
             new_refresh = secrets.token_urlsafe(36)
-            self._refresh_tokens[_hash_token(new_refresh)] = {
+            new_rec = {
                 **rec,
+                "scope": token_scope,
                 "expires_at": datetime.now(timezone.utc) + timedelta(days=30),
                 "revoked": False,
             }
-            return access, new_refresh
+            self._refresh_tokens[_hash_token(new_refresh)] = new_rec
+        if redis_client is not None:
+            try:
+                redis_client.delete(f"voicely:sess:refresh:{digest}")
+                redis_client.setex(
+                    f"voicely:sess:refresh:{_hash_token(new_refresh)}",
+                    _REFRESH_TTL_S,
+                    json.dumps({**new_rec, "expires_at": new_rec["expires_at"].isoformat()}),
+                )
+            except Exception:
+                pass
+        return access, new_refresh
 
     def revoke_jti(self, jti: str) -> None:
         if jti:
             with self._lock:
                 self._revoked_jtis.add(jti)
+            r = _shared_redis()
+            if r is not None:
+                try:
+                    r.setex(f"voicely:sess:jti:{jti}", _JTI_TTL_S, "1")
+                except Exception:
+                    pass
 
     def is_jti_revoked(self, jti: str) -> bool:
         with self._lock:
-            return jti in self._revoked_jtis
+            if jti in self._revoked_jtis:
+                return True
+        r = _shared_redis()
+        if r is not None:
+            try:
+                return bool(r.exists(f"voicely:sess:jti:{jti}"))
+            except Exception:
+                return False
+        return False
 
     def revoke_user(self, user_id: str) -> None:
         if not user_id:
@@ -86,11 +173,27 @@ class SessionManager:
             for rec in self._refresh_tokens.values():
                 if str(rec.get("user_id") or "") == str(user_id):
                     rec["revoked"] = True
+        r = _shared_redis()
+        if r is not None:
+            try:
+                r.setex(f"voicely:sess:user_rev:{user_id}", _USER_REVOKE_TTL_S, str(now_ts))
+            except Exception:
+                pass
 
     def is_user_revoked_before(self, user_id: str, token_iat: int) -> bool:
         with self._lock:
             cutoff = self._user_revoked_before.get(str(user_id))
+        if cutoff:
             return bool(cutoff and int(token_iat) < cutoff)
+        r = _shared_redis()
+        if r is not None:
+            try:
+                shared = r.get(f"voicely:sess:user_rev:{user_id}")
+                if shared:
+                    return bool(int(token_iat) < int(shared))
+            except Exception:
+                pass
+        return False
 
 
 class ApiKeyStore:
@@ -242,24 +345,18 @@ class CreateApiKeyBody(BaseModel):
 
 @router.post("/refresh")
 async def refresh_session(body: RefreshBody, request: Request):
-    from auth import resolve_app_context, create_access_token
+    from backend.security import auth_rate_limiter
 
-    app_context = resolve_app_context(request, body.app_context)
+    client_ip = (request.headers.get("X-Real-IP") or (request.client.host if request.client else "unknown")).strip()
+    auth_rate_limiter.check_or_raise(f"refresh:{client_ip}", limit=30, window_seconds=60)
+
     access, new_refresh = session_manager.rotate_refresh_token(body.refresh_token)
     decoded = decode_token_payload(access)
-    if app_context == "admin" and not decoded.get("sa"):
+    token_scope = str(decoded.get("scope") or "customer")
+    if token_scope == "admin" and not decoded.get("sa"):
         raise HTTPException(status_code=403, detail="Superadmin access required for Admin Portal.")
-    if app_context in {"admin", "customer"}:
-        access = create_access_token(
-            decoded["sub"],
-            user_id=decoded.get("uid"),
-            org_id=decoded.get("oid"),
-            role=decoded.get("role") or "member",
-            is_superadmin=bool(decoded.get("sa")),
-            scope=app_context,
-        )
     resp = JSONResponse({"access_token": access, "refresh_token": new_refresh, "token_type": "bearer"})
-    set_auth_cookie(resp, access, request=request, is_admin_scope=(app_context == "admin"))
+    set_auth_cookie(resp, access, request=request, is_admin_scope=(token_scope == "admin"))
     return resp
 
 

@@ -375,6 +375,9 @@ async def _prebake_one(
             )
             cache_key = _disk_cache_key(provider="cartesia", voice=active_voice, model=model, text=text)
         elif provider == "sarvam":
+            import os as _os
+            if _os.environ.get("ALLOW_SARVAM_TTS", "false").strip().lower() not in ("1", "true", "yes", "on"):
+                return
             from language_router import to_sarvam_tts_lang
             from tts_stream import SarvamTTSStream, wav_to_pcm
 
@@ -821,6 +824,10 @@ def get_greeting_pcm(
             lang_cache = _greeting_cache.get(code)
             if lang_cache and config_first_line in lang_cache:
                 return lang_cache[config_first_line]
+
+    # CRITICAL: Never play legacy Arjun / VK Realty cached greetings for dynamic DB agents.
+    if live_config and live_config.get("_is_dynamic_db_agent"):
+        return None
 
     bucket = time_bucket or resolve_time_bucket()
     preset_key = _preset_time_key(lang_preset or "telugu")

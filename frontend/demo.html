@@ -105,11 +105,18 @@ function dispatchCall(e) {
   btn.disabled = true;
   btn.innerText = 'Connecting to Voice Gateway...';
   
-  // Submit lead to cPanel API
-  fetch('/api/contact.php', {
+  // Submit lead to the public contact API
+  fetch('/api/public/contact', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'name=' + encodeURIComponent(name) + '&phone=' + encodeURIComponent(phone) + '&subject=Live+Demo+Call+Request&message=' + encodeURIComponent('Prospect requested instant demo call from Rahul')
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: name,
+      email: 'demo-' + Date.now() + '@voicelyai.in',
+      phone: phone,
+      company: '',
+      call_volume: '',
+      message: 'Prospect requested instant demo call'
+    })
   })
   .then(res => res.json())
   .then(data => {

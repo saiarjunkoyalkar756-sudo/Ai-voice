@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import deque
 import ipaddress
+import os
 from pathlib import Path
 import re
 import socket
@@ -147,8 +148,32 @@ def sanitize_postgrest_query(term: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()[:120]
 
 
+_REDIS_CLIENT: Any = None
+_REDIS_URL_CACHED: str = ""
+
+
+def _shared_redis():
+    """Optional Redis client for shared rate-limit state. Returns None when unconfigured or under tests."""
+    global _REDIS_CLIENT, _REDIS_URL_CACHED
+    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("ENVIRONMENT", "").strip().lower() == "test":
+        return None
+    url = os.environ.get("REDIS_URL", "").strip()
+    if not url:
+        return None
+    if _REDIS_CLIENT is not None and _REDIS_URL_CACHED == url:
+        return _REDIS_CLIENT
+    try:
+        import redis  # type: ignore
+
+        _REDIS_CLIENT = redis.Redis.from_url(url, socket_connect_timeout=1, socket_timeout=1, decode_responses=True)
+        _REDIS_URL_CACHED = url
+        return _REDIS_CLIENT
+    except Exception:
+        return None
+
+
 class AuthRateLimiter:
-    """Thread-safe sliding window rate limiter + temporary lockout for auth & unlock endpoints."""
+    """Thread-safe sliding window rate limiter + temporary lockout (Redis-backed when REDIS_URL is set)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -156,6 +181,31 @@ class AuthRateLimiter:
         self._lockouts: dict[str, float] = {}
 
     def check_or_raise(self, bucket: str, *, limit: int = 10, window_seconds: int = 60) -> None:
+        r = _shared_redis()
+        if r is not None:
+            try:
+                lock_key = f"voicely:rl:lock:{bucket}"
+                wait_s = r.ttl(lock_key)
+                if wait_s and int(wait_s) > 0:
+                    raise HTTPException(
+                        status_code=429,
+                        detail=f"Too many attempts. Try again in {int(wait_s)} seconds.",
+                    )
+                cnt_key = f"voicely:rl:cnt:{bucket}"
+                count = int(r.incr(cnt_key))
+                if count == 1:
+                    r.expire(cnt_key, window_seconds)
+                if count > limit:
+                    r.setex(lock_key, min(300, window_seconds), "1")
+                    raise HTTPException(
+                        status_code=429,
+                        detail="Too many authentication attempts. Account/IP temporarily rate-limited.",
+                    )
+                return
+            except HTTPException:
+                raise
+            except Exception:
+                pass  # Fall back to the in-process limiter if Redis is unreachable.
         now = time.monotonic()
         with self._lock:
             locked_until = self._lockouts.get(bucket, 0.0)
@@ -181,6 +231,12 @@ class AuthRateLimiter:
         with self._lock:
             self._attempts.pop(bucket, None)
             self._lockouts.pop(bucket, None)
+        r = _shared_redis()
+        if r is not None:
+            try:
+                r.delete(f"voicely:rl:lock:{bucket}", f"voicely:rl:cnt:{bucket}")
+            except Exception:
+                pass
 
 
 auth_rate_limiter = AuthRateLimiter()

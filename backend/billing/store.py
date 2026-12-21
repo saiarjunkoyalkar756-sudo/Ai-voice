@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import threading
+import time
 import uuid
 from typing import Any
 
@@ -39,6 +40,9 @@ from backend.supabase_store import get_saas_supabase, rows
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+_PG_COOLDOWN_UNTIL = 0.0
 
 
 def _utc_iso(dt: datetime | None = None) -> str:
@@ -136,17 +140,23 @@ class BillingStore:
         return select_payment_provider(provider_name)
 
     def _pg_conn(self):
-        """Return psycopg2 connection when Postgres persistence is enabled outside unit tests."""
+        """Return psycopg2 connection when Postgres persistence is enabled (short timeout + cooldown)."""
+        global _PG_COOLDOWN_UNTIL
+        if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("ENVIRONMENT", "").strip().lower() == "test":
+            return None
         if not get_saas_supabase():
             return None
         dsn = os.environ.get("DATABASE_URL", "").strip()
         if not dsn:
             return None
+        if time.monotonic() < _PG_COOLDOWN_UNTIL:
+            return None
         try:
             import psycopg2  # type: ignore
 
-            return psycopg2.connect(dsn)
+            return psycopg2.connect(dsn, connect_timeout=2)
         except Exception:
+            _PG_COOLDOWN_UNTIL = time.monotonic() + 60.0
             return None
 
     @staticmethod
@@ -180,6 +190,303 @@ class BillingStore:
             pass
         finally:
             conn.close()
+
+    def _mirror_pg_upsert(self, table: str, payload: dict[str, Any], *, conflict_cols: str) -> None:
+        conn = self._pg_conn()
+        if not conn:
+            return
+        try:
+            cols = list(payload.keys())
+            vals = [
+                json.dumps(v) if isinstance(v, (dict, list)) else (str(v) if isinstance(v, Decimal) else v)
+                for v in payload.values()
+            ]
+            placeholders = ", ".join(["%s"] * len(cols))
+            col_sql = ", ".join(cols)
+            conflict_set = {c.strip() for c in conflict_cols.split(",")}
+            updates = [f"{c} = EXCLUDED.{c}" for c in cols if c not in conflict_set and c != "id"]
+            sql = f"INSERT INTO {table} ({col_sql}) VALUES ({placeholders}) ON CONFLICT ({conflict_cols}) "
+            sql += ("DO UPDATE SET " + ", ".join(updates)) if updates else "DO NOTHING"
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(sql, vals)
+        except Exception:
+            pass
+        finally:
+            conn.close()
+
+    def _mirror_pg_update(self, table: str, row_id: str, payload: dict[str, Any]) -> None:
+        if not self._is_uuid(row_id):
+            return
+        conn = self._pg_conn()
+        if not conn:
+            return
+        try:
+            cols = [c for c in payload if c != "id"]
+            if not cols:
+                return
+            vals = [
+                json.dumps(payload[c]) if isinstance(payload[c], (dict, list)) else (str(payload[c]) if isinstance(payload[c], Decimal) else payload[c])
+                for c in cols
+            ]
+            sets = ", ".join(f"{c} = %s" for c in cols)
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(f"UPDATE {table} SET {sets} WHERE id = %s", [*vals, row_id])
+        except Exception:
+            pass
+        finally:
+            conn.close()
+
+    def _mirror_subscription_pg(self, sub: dict[str, Any]) -> None:
+        org_id = str(sub.get("org_id") or "")
+        if not self._is_uuid(org_id):
+            return
+        conn = self._pg_conn()
+        if not conn:
+            return
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT id FROM plans WHERE lower(code) = %s LIMIT 1", (str(sub.get("plan_code") or "starter").lower(),))
+                    row = cur.fetchone()
+                    if not row:
+                        return
+                    cur.execute(
+                        """
+                        INSERT INTO subscriptions
+                            (id, org_id, plan_id, provider, provider_customer_id, provider_subscription_id, status,
+                             current_period_start, current_period_end, grace_until, cancel_at_period_end, canceled_at,
+                             created_at, updated_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                        ON CONFLICT (org_id) DO UPDATE SET
+                            plan_id = EXCLUDED.plan_id,
+                            provider = EXCLUDED.provider,
+                            provider_customer_id = EXCLUDED.provider_customer_id,
+                            provider_subscription_id = EXCLUDED.provider_subscription_id,
+                            status = EXCLUDED.status,
+                            current_period_start = EXCLUDED.current_period_start,
+                            current_period_end = EXCLUDED.current_period_end,
+                            grace_until = EXCLUDED.grace_until,
+                            cancel_at_period_end = EXCLUDED.cancel_at_period_end,
+                            canceled_at = EXCLUDED.canceled_at,
+                            updated_at = EXCLUDED.updated_at
+                        """,
+                        (
+                            sub.get("id"),
+                            org_id,
+                            row[0],
+                            sub.get("provider") or "manual",
+                            sub.get("provider_customer_id") or "",
+                            sub.get("provider_subscription_id") or "",
+                            sub.get("status") or "active",
+                            sub.get("current_period_start"),
+                            sub.get("current_period_end"),
+                            sub.get("grace_until"),
+                            bool(sub.get("cancel_at_period_end")),
+                            sub.get("canceled_at"),
+                            sub.get("created_at") or _utc_iso(),
+                            sub.get("updated_at") or _utc_iso(),
+                        ),
+                    )
+        except Exception:
+            pass
+        finally:
+            conn.close()
+
+    def hydrate_from_pg(self) -> dict[str, int]:
+        """Load subscriptions, customers, transactions, invoices & refunds from Postgres on start.
+
+        Best-effort: missing tables/columns or an unavailable database never raise. When Postgres is
+        not configured this is a no-op and the in-memory store keeps working as before.
+        """
+        counts = {"subscriptions": 0, "customers": 0, "transactions": 0, "invoices": 0, "refunds": 0}
+        conn = self._pg_conn()
+        if not conn:
+            return counts
+
+        def _iso(val: Any) -> Any:
+            if val is None:
+                return None
+            if hasattr(val, "isoformat"):
+                try:
+                    dt = val if getattr(val, "tzinfo", None) else val.replace(tzinfo=timezone.utc)
+                    return dt.isoformat()
+                except Exception:
+                    return str(val)
+            return str(val)
+
+        def _json_val(val: Any, default: Any) -> Any:
+            if isinstance(val, (dict, list)):
+                return val
+            if isinstance(val, str) and val.strip():
+                try:
+                    return json.loads(val)
+                except Exception:
+                    return default
+            return default
+
+        def _fetch(sql: str) -> list[dict[str, Any]]:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(sql)
+                    cols = [d[0] for d in cur.description]
+                    return [dict(zip(cols, row)) for row in cur.fetchall()]
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                return []
+
+        try:
+            # Subscriptions joined with plan code
+            for r in _fetch(
+                "SELECT s.id, s.org_id::text AS org_id, lower(p.code) AS plan_code, s.provider, "
+                "s.provider_customer_id, s.provider_subscription_id, s.status, s.current_period_start, "
+                "s.current_period_end, s.created_at, s.updated_at "
+                "FROM subscriptions s JOIN plans p ON p.id = s.plan_id"
+            ):
+                org_id = str(r.get("org_id") or "")
+                if not org_id:
+                    continue
+                self._subscriptions[org_id] = {
+                    "id": str(r.get("id")),
+                    "org_id": org_id,
+                    "plan_code": str(r.get("plan_code") or "starter").lower(),
+                    "provider": str(r.get("provider") or "manual"),
+                    "provider_customer_id": str(r.get("provider_customer_id") or ""),
+                    "provider_subscription_id": str(r.get("provider_subscription_id") or ""),
+                    "status": str(r.get("status") or "active"),
+                    "current_period_start": _iso(r.get("current_period_start")),
+                    "current_period_end": _iso(r.get("current_period_end")),
+                    "grace_until": None,
+                    "cancel_at_period_end": False,
+                    "canceled_at": None,
+                    "created_at": _iso(r.get("created_at")),
+                    "updated_at": _iso(r.get("updated_at")),
+                }
+                counts["subscriptions"] += 1
+
+            # Optional extended columns when migration 007 is applied
+            for r in _fetch("SELECT id, org_id::text AS org_id, grace_until, cancel_at_period_end, canceled_at FROM subscriptions"):
+                org_id = str(r.get("org_id") or "")
+                sub = self._subscriptions.get(org_id)
+                if not sub or str(sub.get("id")) != str(r.get("id")):
+                    continue
+                sub["grace_until"] = _iso(r.get("grace_until"))
+                sub["cancel_at_period_end"] = bool(r.get("cancel_at_period_end")) if r.get("cancel_at_period_end") is not None else False
+                sub["canceled_at"] = _iso(r.get("canceled_at"))
+
+            for r in _fetch(
+                "SELECT id, org_id::text AS org_id, provider, provider_customer_id, email, name, status, created_at, updated_at "
+                "FROM billing_customers"
+            ):
+                org_id = str(r.get("org_id") or "")
+                provider = str(r.get("provider") or "manual")
+                if not org_id:
+                    continue
+                self._customers[(org_id, provider)] = {
+                    "id": str(r.get("id")),
+                    "org_id": org_id,
+                    "provider": provider,
+                    "provider_customer_id": str(r.get("provider_customer_id") or ""),
+                    "email": str(r.get("email") or ""),
+                    "name": str(r.get("name") or ""),
+                    "status": str(r.get("status") or "active"),
+                    "created_at": _iso(r.get("created_at")),
+                    "updated_at": _iso(r.get("updated_at")),
+                }
+                counts["customers"] += 1
+
+            for r in _fetch(
+                "SELECT id, org_id::text AS org_id, provider, transaction_type, provider_transaction_id, "
+                "provider_order_id, plan_code, amount, currency, status, idempotency_key, provider_metadata, "
+                "created_by, created_at, updated_at FROM billing_transactions"
+            ):
+                org_id = str(r.get("org_id") or "")
+                tx_id = str(r.get("id"))
+                idem = str(r.get("idempotency_key") or tx_id)
+                tx = {
+                    "id": tx_id,
+                    "org_id": org_id,
+                    "provider": str(r.get("provider") or "manual"),
+                    "transaction_type": str(r.get("transaction_type") or "wallet_topup"),
+                    "provider_transaction_id": str(r.get("provider_transaction_id") or ""),
+                    "provider_order_id": str(r.get("provider_order_id") or ""),
+                    "plan_code": str(r.get("plan_code") or "").lower(),
+                    "amount": dec_str(to_decimal(r.get("amount"))),
+                    "currency": str(r.get("currency") or "INR"),
+                    "status": str(r.get("status") or "pending"),
+                    "idempotency_key": idem,
+                    "provider_metadata": _json_val(r.get("provider_metadata"), {}),
+                    "created_by": str(r.get("created_by") or ""),
+                    "created_at": _iso(r.get("created_at")),
+                    "updated_at": _iso(r.get("updated_at")),
+                }
+                self._transactions[tx_id] = tx
+                self._tx_idem[idem] = tx_id
+                counts["transactions"] += 1
+
+            for r in _fetch(
+                "SELECT id, org_id::text AS org_id, subscription_id::text AS subscription_id, "
+                "transaction_id::text AS transaction_id, invoice_number, provider, provider_invoice_id, "
+                "hosted_invoice_url, period_start, period_end, subtotal, tax_amount, total_amount, currency, "
+                "status, line_items, idempotency_key, created_at, updated_at FROM billing_invoices"
+            ):
+                inv_id = str(r.get("id"))
+                self._invoices[inv_id] = {
+                    "id": inv_id,
+                    "org_id": str(r.get("org_id") or ""),
+                    "subscription_id": r.get("subscription_id"),
+                    "transaction_id": r.get("transaction_id"),
+                    "invoice_number": str(r.get("invoice_number") or ""),
+                    "provider": str(r.get("provider") or "manual"),
+                    "provider_invoice_id": str(r.get("provider_invoice_id") or ""),
+                    "hosted_invoice_url": str(r.get("hosted_invoice_url") or f"/api/v2/billing/invoices/{inv_id}/download"),
+                    "period_start": _iso(r.get("period_start")),
+                    "period_end": _iso(r.get("period_end")),
+                    "subtotal": dec_str(to_decimal(r.get("subtotal"))),
+                    "tax_amount": dec_str(to_decimal(r.get("tax_amount"))),
+                    "total_amount": dec_str(to_decimal(r.get("total_amount"))),
+                    "currency": str(r.get("currency") or "INR"),
+                    "status": str(r.get("status") or "open"),
+                    "line_items": _json_val(r.get("line_items"), []),
+                    "idempotency_key": str(r.get("idempotency_key") or f"inv_{inv_id}"),
+                    "created_at": _iso(r.get("created_at")),
+                    "updated_at": _iso(r.get("updated_at")),
+                }
+                counts["invoices"] += 1
+
+            for r in _fetch(
+                "SELECT id, org_id::text AS org_id, transaction_id::text AS transaction_id, provider, "
+                "provider_refund_id, amount, currency, reason, status, idempotency_key, created_by, created_at "
+                "FROM billing_refunds"
+            ):
+                ref_id = str(r.get("id"))
+                self._refunds[ref_id] = {
+                    "id": ref_id,
+                    "org_id": str(r.get("org_id") or ""),
+                    "transaction_id": r.get("transaction_id"),
+                    "provider": str(r.get("provider") or "manual"),
+                    "provider_refund_id": str(r.get("provider_refund_id") or ""),
+                    "amount": dec_str(to_decimal(r.get("amount"))),
+                    "currency": str(r.get("currency") or "INR"),
+                    "reason": str(r.get("reason") or ""),
+                    "status": str(r.get("status") or "succeeded"),
+                    "idempotency_key": str(r.get("idempotency_key") or ref_id),
+                    "created_by": str(r.get("created_by") or ""),
+                    "created_at": _iso(r.get("created_at")),
+                }
+                counts["refunds"] += 1
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        return counts
 
     # ─── Audit Logging ────────────────────────────────────────────────────────
     def log_audit(
@@ -732,6 +1039,7 @@ class BillingStore:
             sub["current_period_end"] = _utc_iso(now + timedelta(days=30))
             sub["updated_at"] = _utc_iso(now)
             self._subscriptions[org_id] = sub
+            self._mirror_subscription_pg(sub)
             self._record_sub_event_locked(
                 org_id=org_id,
                 subscription_id=sub["id"],
@@ -787,6 +1095,7 @@ class BillingStore:
                 sub["canceled_at"] = _utc_iso()
             sub["updated_at"] = _utc_iso()
             self._subscriptions[org_id] = sub
+            self._mirror_subscription_pg(sub)
             self._record_sub_event_locked(
                 org_id=org_id,
                 subscription_id=sub["id"],
@@ -822,6 +1131,7 @@ class BillingStore:
                 sub["canceled_at"] = _utc_iso()
                 sub["updated_at"] = _utc_iso()
                 self._subscriptions[org_id] = sub
+                self._mirror_subscription_pg(sub)
                 self._record_sub_event_locked(
                     org_id=org_id,
                     subscription_id=sub["id"],
@@ -914,6 +1224,23 @@ class BillingStore:
         }
         with self._global_lock:
             self._customers[key] = rec
+        if self._is_uuid(org_id):
+            self._mirror_pg_upsert(
+                "billing_customers",
+                {
+                    "id": rec["id"],
+                    "org_id": org_id,
+                    "provider": provider_name,
+                    "provider_customer_id": rec["provider_customer_id"],
+                    "email": rec.get("email", ""),
+                    "name": rec.get("name", ""),
+                    "status": rec.get("status", "active"),
+                    "provider_metadata": {},
+                    "created_at": rec.get("created_at"),
+                    "updated_at": rec.get("updated_at"),
+                },
+                conflict_cols="org_id, provider",
+            )
         return dict(rec)
 
     def create_checkout(
@@ -1006,8 +1333,9 @@ class BillingStore:
             "org_id": org_id,
             "provider": gw.provider_name,
             "transaction_type": checkout_type,
-            "provider_transaction_id": str(checkout_res.get("session_id") or ""),
+            "provider_transaction_id": str(checkout_res.get("session_id") or checkout_res.get("subscription_id") or ""),
             "provider_order_id": str(checkout_res.get("order_id") or checkout_res.get("session_id") or ""),
+            "provider_subscription_id": str(checkout_res.get("subscription_id") or ""),
             "plan_code": (plan_code or "").lower(),
             "amount": dec_str(amount),
             "currency": cur,
@@ -1057,6 +1385,15 @@ class BillingStore:
             if provider_payment_id:
                 tx["provider_transaction_id"] = provider_payment_id
             tx["updated_at"] = _utc_iso()
+            self._mirror_pg_update(
+                "billing_transactions",
+                str(tx.get("id") or ""),
+                {
+                    "status": tx["status"],
+                    "provider_transaction_id": tx.get("provider_transaction_id") or "",
+                    "updated_at": tx["updated_at"],
+                },
+            )
 
             amt = quantize_money(tx["amount"])
             cur = tx["currency"]
@@ -1081,6 +1418,7 @@ class BillingStore:
                 if provider_subscription_id:
                     sub["provider_subscription_id"] = provider_subscription_id
                     self._subscriptions[org_id] = sub
+                    self._mirror_subscription_pg(sub)
                 ledger_entry = self._append_ledger_locked(
                     org_id=org_id,
                     entry_type="subscription_payment",
@@ -1290,6 +1628,35 @@ class BillingStore:
             "updated_at": _utc_iso(now),
         }
         self._invoices[inv_id] = inv
+        if self._is_uuid(org_id):
+            sub_id = inv.get("subscription_id")
+            tx_id = inv.get("transaction_id")
+            self._mirror_pg_insert(
+                "billing_invoices",
+                {
+                    "id": inv["id"],
+                    "org_id": org_id,
+                    "subscription_id": sub_id if self._is_uuid(sub_id) else None,
+                    "transaction_id": tx_id if self._is_uuid(tx_id) else None,
+                    "invoice_number": inv["invoice_number"],
+                    "provider": inv.get("provider", "manual"),
+                    "provider_invoice_id": inv.get("provider_invoice_id", ""),
+                    "hosted_invoice_url": inv.get("hosted_invoice_url", ""),
+                    "period_start": inv.get("period_start"),
+                    "period_end": inv.get("period_end"),
+                    "subtotal": str(quantize_money(inv["subtotal"])),
+                    "tax_amount": str(quantize_money(inv["tax_amount"])),
+                    "total_amount": str(quantize_money(inv["total_amount"])),
+                    "currency": inv.get("currency", "INR"),
+                    "status": inv.get("status", "open"),
+                    "line_items": inv.get("line_items", []),
+                    "idempotency_key": inv["idempotency_key"],
+                    "provider_metadata": {},
+                    "created_at": inv.get("created_at"),
+                    "updated_at": inv.get("updated_at"),
+                },
+                conflict_cols="idempotency_key",
+            )
         return dict(inv)
 
     def create_refund(
@@ -1347,8 +1714,34 @@ class BillingStore:
                 "created_at": _utc_iso(),
             }
             self._refunds[ref_id] = ref
+            if self._is_uuid(org_id) and self._is_uuid(transaction_id):
+                self._mirror_pg_insert(
+                    "billing_refunds",
+                    {
+                        "id": ref_id,
+                        "org_id": org_id,
+                        "transaction_id": transaction_id,
+                        "provider": ref.get("provider", "manual"),
+                        "provider_refund_id": ref.get("provider_refund_id", ""),
+                        "amount": str(quantize_money(ref_amt)),
+                        "currency": ref.get("currency", "INR"),
+                        "reason": reason,
+                        "status": ref.get("status", "succeeded"),
+                        "idempotency_key": ref["idempotency_key"],
+                        "provider_metadata": {},
+                        "created_by": ref.get("created_by", ""),
+                        "created_at": ref.get("created_at"),
+                        "updated_at": ref.get("created_at"),
+                    },
+                    conflict_cols="idempotency_key",
+                )
             tx["status"] = "refunded" if already + ref_amt >= tx_amt else "partially_refunded"
             tx["updated_at"] = _utc_iso()
+            self._mirror_pg_update(
+                "billing_transactions",
+                transaction_id,
+                {"status": tx["status"], "updated_at": tx["updated_at"]},
+            )
 
             # Adjust wallet if it was a credit topup
             if tx["transaction_type"] == "wallet_topup":
@@ -1381,6 +1774,58 @@ class BillingStore:
             details={"transaction_id": transaction_id, "amount": dec_str(ref_amt), "reason": reason},
         )
         return ref
+
+    def charge_number_rental(
+        self,
+        org_id: str,
+        *,
+        phone_number_id: str,
+        e164_number: str,
+        provider: str = "sarvam_vobiz",
+        amount: str = "0",
+        currency: str = "INR",
+        idempotency_key: str,
+        actor: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Debit one monthly number rental from the org wallet (idempotent per number/period)."""
+        amt = quantize_display(amount)
+        if amt <= Decimal("0"):
+            raise BillingError("Rental amount must be greater than zero")
+        idem_pair = (org_id, idempotency_key)
+        with self._org_lock(org_id):
+            if idem_pair in self._ledger_idem:
+                return {
+                    "charged": False,
+                    "duplicate": True,
+                    "ledger_entry": dict(self._ledger_idem[idem_pair]),
+                    "wallet": self.get_wallet(org_id),
+                }
+            w = self._ensure_wallet_locked(org_id)
+            before = quantize_money(w["available_balance"])
+            if before < amt:
+                raise BillingError(
+                    "Insufficient wallet balance for monthly number rental",
+                    status_code=402,
+                    code="insufficient_balance",
+                )
+            after = quantize_money(before - amt)
+            w["available_balance"] = after
+            w["updated_at"] = _utc_iso()
+            entry = self._append_ledger_locked(
+                org_id=org_id,
+                entry_type="number_rental",
+                amount=-amt,
+                currency=currency,
+                balance_before=before,
+                balance_after=after,
+                reference_type="phone_number",
+                reference_id=e164_number,
+                idempotency_key=idempotency_key,
+                created_by=(actor or {}).get("email") or "billing_worker",
+                description=f"Monthly rental for number {e164_number}",
+                provider_metadata={"phone_number_id": phone_number_id, "provider": provider},
+            )
+        return {"charged": True, "duplicate": False, "ledger_entry": entry, "wallet": self.get_wallet(org_id)}
 
     # ─── Webhook Processing & DLQ ─────────────────────────────────────────────
     def ingest_payment_webhook(self, provider_name: str, body_bytes: bytes, signature_header: str) -> dict[str, Any]:

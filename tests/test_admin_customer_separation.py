@@ -9,6 +9,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret-admin-customer-separation-32chars")
+os.environ.setdefault("ENVIRONMENT", "development")
+
 from ui_server import app  # noqa: E402
 from org_store import add_org_member, create_organization, create_user, get_user_by_email  # noqa: E402
 from auth import AUTH_ADMIN_COOKIE_NAME, AUTH_COOKIE_NAME  # noqa: E402

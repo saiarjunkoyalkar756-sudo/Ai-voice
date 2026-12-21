@@ -449,3 +449,86 @@ async def ingest_sarvam_webhook(
         "lead_id": lead["id"] if lead else None,
         "usage": usage,
     }
+
+
+@router.post("/exotel/inbound")
+@router.post("/exotel/inbound/{org_id}")
+async def ingest_exotel_inbound(request: Request, org_id: str | None = None):
+    """Resolve Exotel inbound ExoPhone to org + assigned AI agent."""
+    form = dict(await request.form()) if "form" in (request.headers.get("content-type") or "").lower() else {}
+    if not form:
+        try:
+            form = await request.json()
+        except Exception:
+            form = dict(request.query_params)
+    called_to = str(form.get("To") or form.get("CallTo") or "").strip()
+    caller = str(form.get("From") or form.get("CallFrom") or "unknown").strip()
+    route = phone_number_store.resolve_inbound_route(called_to) if called_to else None
+    resolved_org = org_id or (str(route["org_id"]) if route and route.get("org_id") else None)
+    assigned_agent = str(route.get("assigned_agent_id") or "") if route else ""
+    sip_domain = os.environ.get("LIVEKIT_SIP_DOMAIN", "").strip()
+    return {
+        "received": True,
+        "provider": "exotel",
+        "org_id": resolved_org,
+        "assigned_agent_id": assigned_agent or None,
+        "from": caller,
+        "to": called_to,
+        "sip_bridge": f"sip:{called_to}@{sip_domain}" if sip_domain and called_to else None,
+    }
+
+
+@router.post("/exotel/status")
+@router.post("/exotel/status/{org_id}")
+async def ingest_exotel_status(request: Request, org_id: str | None = None):
+    """Process Exotel call status webhook: duration metering, recording ref, and call log."""
+    secret = os.environ.get("EXOTEL_WEBHOOK_SECRET", "").strip()
+    if secret:
+        sig = (request.headers.get("X-Exotel-Signature") or "").strip()
+        raw = await request.body()
+        expected = hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            raise HTTPException(status_code=401, detail="Invalid Exotel webhook signature")
+    form = dict(await request.form()) if "form" in (request.headers.get("content-type") or "").lower() else {}
+    if not form:
+        try:
+            form = await request.json()
+        except Exception:
+            form = dict(request.query_params)
+
+    call_sid = str(form.get("CallSid") or form.get("Sid") or uuid.uuid4())
+    called_to = str(form.get("To") or form.get("CallTo") or "").strip()
+    caller = str(form.get("From") or form.get("CallFrom") or "unknown").strip()
+    status_val = str(form.get("Status") or form.get("CallStatus") or "completed").lower()
+    duration = float(form.get("ConversationDuration") or form.get("Duration") or 0)
+    recording_url = str(form.get("RecordingUrl") or "").strip()
+    route = phone_number_store.resolve_inbound_route(called_to) if called_to else None
+    resolved_org = org_id or str(form.get("CustomField") or "") or (str(route["org_id"]) if route and route.get("org_id") else None)
+    if not resolved_org:
+        raise HTTPException(status_code=400, detail="Unable to resolve organization for Exotel status callback")
+
+    usage = record_call_usage(
+        resolved_org,
+        call_sid,
+        duration_seconds=duration,
+        provider="exotel",
+        provider_call_id=call_sid,
+        phone_number_id=called_to or None,
+    )
+    if not usage.get("duplicate"):
+        synced_call_store.add_call(
+            {
+                "id": call_sid,
+                "org_id": resolved_org,
+                "caller_phone": caller,
+                "phone_number": caller,
+                "agent_phone_number": called_to,
+                "call_status": status_val,
+                "status": status_val,
+                "duration_seconds": int(duration),
+                "recording_url": recording_url,
+                "provider": "exotel",
+            }
+        )
+        webhook_store.enqueue_event(resolved_org, "call.completed", {"call_id": call_sid, "provider": "exotel", "duration": int(duration), "status": status_val})
+    return {"received": True, "provider": "exotel", "org_id": resolved_org, "call_sid": call_sid, "usage": usage}

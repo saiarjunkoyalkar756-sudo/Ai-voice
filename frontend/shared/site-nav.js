@@ -1,10 +1,23 @@
 (function () {
   "use strict";
 
+  function getConversionSource() {
+    try {
+      var qs = new URLSearchParams(window.location.search);
+      return qs.get("utm_source") || qs.get("ref") || (document.referrer ? new URL(document.referrer).hostname : "direct");
+    } catch (e) {
+      return "direct";
+    }
+  }
+
   function trackEvent(name, params) {
     if (typeof window.gtag === "function") {
-      window.gtag("event", name, params || {});
+      window.gtag("event", name, Object.assign({ conversion_source: getConversionSource() }, params || {}));
     }
+  }
+
+  if (window.location.pathname === "/pricing") {
+    trackEvent("pricing_view", { page_location: window.location.href });
   }
 
   window.voicelyTrackDemoSubmit = function (meta) {
@@ -15,16 +28,26 @@
     });
   };
 
+  document.addEventListener("play", function (e) {
+    if (e.target && e.target.tagName === "AUDIO") {
+      trackEvent("audio_demo_play", { source_path: window.location.pathname });
+    }
+  }, true);
+
   document.addEventListener("click", function (e) {
     var target = e.target && e.target.closest ? e.target.closest("a, button") : null;
     if (!target) return;
     var href = (target.getAttribute("href") || "").trim();
     var text = (target.textContent || "").trim().toLowerCase();
-    if (href === "/contact" || text.indexOf("book demo") !== -1 || text.indexOf("book a live demo") !== -1 || text.indexOf("book a free demo") !== -1) {
+    if (href === "/contact" || text.indexOf("book demo") !== -1 || text.indexOf("book a live demo") !== -1 || text.indexOf("book a free demo") !== -1 || text.indexOf("book a demo") !== -1) {
       trackEvent("book_demo_click", {
         link_text: (target.textContent || "").trim().slice(0, 64),
         source_path: window.location.pathname
       });
+    } else if (href === "/login" || text.indexOf("sign in") !== -1 || text.indexOf("log in") !== -1) {
+      trackEvent("signup_click", { source_path: window.location.pathname });
+    } else if (href === "#hear-a-call" || text.indexOf("hear a real ai call") !== -1) {
+      trackEvent("audio_demo_play", { source_path: window.location.pathname });
     }
   });
 

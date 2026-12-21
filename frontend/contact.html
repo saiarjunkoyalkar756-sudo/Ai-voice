@@ -42,12 +42,12 @@
     </button>
   </div>
 </header>
-<main><section class="v-hero">
+<main><section class="v-hero" style="background:radial-gradient(circle at 18% 18%,rgba(40,123,255,.22),transparent 46%),radial-gradient(circle at 82% 20%,rgba(119,59,255,.22),transparent 45%),#080D1B;color:#fff;border-bottom:1px solid rgba(255,255,255,.08)">
   <div class="v-container">
-    <nav class="v-breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a><span>/</span><span>Book a Demo</span></nav>
-    <span class="v-eyebrow">20-Minute Live Phone Walkthrough · From ₹3.99/min</span>
-    <h1 class="v-hero-title">Hear Voicely handle a live call on your own phone number.</h1>
-    <p class="v-hero-sub">Share your use case and preferred Indian language. Our team will demonstrate live voice quality, CRM syncing, and DND safeguards from ₹3.99/min.</p>
+    <nav class="v-breadcrumb" aria-label="Breadcrumb" style="color:#94A3B8"><a href="/" style="color:#CBD5E1">Home</a><span>/</span><span style="color:#fff">Book a Demo</span></nav>
+    <span class="v-eyebrow" style="background:rgba(40,123,255,.18);color:#93C5FD;border-color:rgba(40,123,255,.35)">20-Minute Live Phone Walkthrough · From ₹3.99/min</span>
+    <h1 class="v-hero-title" style="color:#fff">Hear Voicely handle a live call on your own phone number.</h1>
+    <p class="v-hero-sub" style="color:#CBD5E1">Share your use case and preferred Indian language. Our team will demonstrate live voice quality, CRM syncing, and DND safeguards from ₹3.99/min.</p>
   </div>
 </section>
 <section class="v-section">
@@ -113,7 +113,8 @@
             <textarea id="lead-message" rows="3" placeholder="e.g. Hinglish + Telugu site-visit confirmation calls" class="v-input"></textarea>
           </div>
           <p style="font-size:12px;color:var(--ink-subtle);">By submitting, you agree to our <a href="/privacy" style="color:var(--blue);">Privacy Policy</a> &amp; <a href="/terms" style="color:var(--blue);">Terms of Service</a>.</p>
-          <button type="submit" class="v-btn-primary" style="width:100%;padding:13px;">Book My Live Demo →</button>
+          <div id="contact-status" role="status" aria-live="polite" style="display:none;padding:10px 12px;border-radius:10px;font-size:13.5px;font-weight:500"></div>
+          <button type="submit" class="v-btn-primary" style="width:100%;padding:13px;background:linear-gradient(135deg,#287BFF,#773BFF);border:none">Book My Live Demo →</button>
         </form>
       </div>
     </div>
@@ -138,7 +139,7 @@
           <span>Voicely</span>
         </div>
         <p style="margin:10px 0 0;font-size:13.5px;color:var(--ink-muted);max-width:240px;">AI phone calling platform for Indian businesses across 10+ languages. Starting from ₹3.99/min.</p>
-        <a href="mailto:hello@voicelyai.in" style="margin-top:8px;font-weight:600;color:var(--ink);">hello@voicelyai.in</a>
+        <a href="mailto:sales@voicelyai.in" style="margin-top:8px;font-weight:600;color:var(--ink);">sales@voicelyai.in</a>
       </div>
       <div>
         <h4>Product</h4>
@@ -201,8 +202,18 @@ document.addEventListener("DOMContentLoaded", function () {
     var volume = (document.getElementById("lead-volume") || {}).value || "";
     var message = (document.getElementById("lead-message") || {}).value || "";
 
+    var statusEl = document.getElementById("contact-status");
+    function showStatus(msg, isErr) {
+      if (!statusEl) return;
+      statusEl.style.display = "block";
+      statusEl.style.background = isErr ? "#FEF2F2" : "#ECFDF5";
+      statusEl.style.color = isErr ? "#B91C1C" : "#047857";
+      statusEl.style.border = isErr ? "1px solid #FECACA" : "1px solid #A7F3D0";
+      statusEl.textContent = msg;
+    }
+
     if (!name.trim() || !email.trim() || !phone.trim()) {
-      alert("Please enter your name, work email, and phone number.");
+      showStatus("Please enter your full name, work email, and phone number.", true);
       if (btn) { btn.disabled = false; btn.textContent = "Book My Live Demo →"; }
       return;
     }
@@ -226,9 +237,10 @@ document.addEventListener("DOMContentLoaded", function () {
       if (typeof window.voicelyTrackDemoSubmit === "function") {
         window.voicelyTrackDemoSubmit(payload);
       }
+      showStatus("Demo request received! Redirecting…", false);
       window.location.href = "/thank-you";
     } catch (err) {
-      alert("Unable to submit online right now. Please email sales@voicelyai.in with your details.");
+      showStatus("Unable to submit online right now. Please email sales@voicelyai.in with your details.", true);
       if (btn) { btn.disabled = false; btn.textContent = "Book My Live Demo →"; }
     }
   });

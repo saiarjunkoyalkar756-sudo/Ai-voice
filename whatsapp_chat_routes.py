@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from auth import require_auth_context
+from backend.tenancy import require_org_context
 from phone_utils import normalize_phone_number
 from tenancy import AuthContext, set_request_org
 from whatsapp_db import (
@@ -79,7 +79,7 @@ async def _proxy_send(org_id: str, to: str, text: str, *, send_kind: str) -> dic
 
 
 @router.get("/numbers")
-async def whatsapp_list_numbers(ctx: AuthContext = Depends(require_auth_context)):
+async def whatsapp_list_numbers(ctx: AuthContext = Depends(require_org_context)):
     set_request_org(ctx.org_id)
     return {"items": await list_whatsapp_numbers(ctx.org_id)}
 
@@ -89,7 +89,7 @@ async def whatsapp_list_conversations(
     number_id: str,
     search: str | None = Query(None),
     cursor: str | None = Query(None),
-    ctx: AuthContext = Depends(require_auth_context),
+    ctx: AuthContext = Depends(require_org_context),
 ):
     set_request_org(ctx.org_id)
     await _assert_number_access(number_id, ctx)
@@ -104,7 +104,7 @@ async def whatsapp_list_messages(
     number_id: str,
     conversation_id: str,
     cursor: str | None = Query(None),
-    ctx: AuthContext = Depends(require_auth_context),
+    ctx: AuthContext = Depends(require_org_context),
 ):
     set_request_org(ctx.org_id)
     await _assert_number_access(number_id, ctx)
@@ -121,7 +121,7 @@ async def whatsapp_send_message(
     number_id: str,
     conversation_id: str,
     body: SendMessageBody,
-    ctx: AuthContext = Depends(require_auth_context),
+    ctx: AuthContext = Depends(require_org_context),
 ):
     """Human takeover — send manual message via Baileys (persisted by Node service)."""
     set_request_org(ctx.org_id)
@@ -141,7 +141,7 @@ async def whatsapp_start_conversation(
     number_id: str,
     body: SendMessageBody,
     contact_number: str = Query(..., description="E.164 or local digits"),
-    ctx: AuthContext = Depends(require_auth_context),
+    ctx: AuthContext = Depends(require_org_context),
 ):
     """Outbound to a new number — creates thread on first send (cold outbound pacing applies)."""
     set_request_org(ctx.org_id)
@@ -162,7 +162,7 @@ async def whatsapp_start_conversation(
 async def whatsapp_mark_read(
     number_id: str,
     conversation_id: str,
-    ctx: AuthContext = Depends(require_auth_context),
+    ctx: AuthContext = Depends(require_org_context),
 ):
     set_request_org(ctx.org_id)
     await _assert_number_access(number_id, ctx)
@@ -177,7 +177,7 @@ async def whatsapp_mark_read(
 async def whatsapp_events_stream(
     number_id: str,
     request: Request,
-    ctx: AuthContext = Depends(require_auth_context),
+    ctx: AuthContext = Depends(require_org_context),
 ):
     """SSE stream — new messages + conversation list updates for this org."""
     set_request_org(ctx.org_id)

@@ -1,0 +1,26 @@
+# Voicely — Ralph PRD (EXAMPLE, do not auto-run on main)
+#
+# Copy to tools/ralph/prd.json and edit branchName/stories before any run.
+# NEVER run ./ralph.sh on `main`, never in this downloads folder root.
+# Always: git checkout -b ralph/<name> first, then ./ralph.sh --tool claude 5
+{
+  "project": "Voicely",
+  "branchName": "ralph/voicely-example",
+  "description": "Example Voicely stories — replace with real, single-context-window tasks",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Example: add org-scoped test for new resource",
+      "description": "As a developer, every new tenant resource needs IDOR regression coverage.",
+      "acceptanceCriteria": [
+        "New endpoint derives org_id only from verified AuthContext (require_org_context)",
+        "Cross-tenant IDOR test added and passing (tests/...)",
+        "pytest targeted file passes; no secrets in logs",
+        "Never return raw API keys/secrets after creation"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Example only. Keep stories small: one migration OR one endpoint OR one UI component per iteration."
+    }
+  ]
+}

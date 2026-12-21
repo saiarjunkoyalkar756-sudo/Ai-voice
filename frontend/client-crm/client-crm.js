@@ -1,4 +1,5 @@
 import { apiFetch, esc, setToken } from "/static/shared/api.js?v=20261218d";
+import { renderAiAgentStudio } from "/static/client-crm/agent-studio.js?v=20261221";
 import { openRazorpayOrder, renderBillingWorkspace } from "/static/client-crm/billing.js?v=20261215c";
 import {
   renderAnalyticsWorkspace,
@@ -9,8 +10,9 @@ import {
   renderIntegrationsWorkspace,
   renderKnowledgeWorkspace,
   renderLeadsWorkspace,
+  renderSupportWorkspace,
   renderTeamWorkspace,
-} from "/static/client-crm/workspace-ops.js?v=20261218d";
+} from "/static/client-crm/workspace-ops.js?v=20261221b";
 
 const statusEl = document.getElementById("crm-status");
 const rolePill = document.getElementById("crm-role-pill");
@@ -103,7 +105,7 @@ function mountLiveBrowserCall(container, agentObj) {
         <button type="button" class="btn btn-secondary btn-sm" data-lc-mute hidden>Mute Mic</button>
         <button type="button" class="btn btn-sm vk-btn-endcall" data-lc-end hidden>End Call</button>
       </div>
-      <div class="muted" style="font-size:12.5px" data-lc-status>Runs live over LiveKit WebRTC right inside your Voicely dashboard — no phone credits required.</div>
+      <div class="muted" style="font-size:12.5px" data-lc-status>Runs live right inside your Voicely dashboard — no phone credits required.</div>
     </div>`;
 
   const ui = {
@@ -120,12 +122,12 @@ function mountLiveBrowserCall(container, agentObj) {
     await stopActiveLiveCall(null);
     ui.startBtn.disabled = true;
     if (ui.pill) { ui.pill.className = "tag tag-warn"; ui.pill.textContent = "Connecting…"; }
-    if (ui.status) ui.status.textContent = "Provisioning agent-scoped LiveKit room…";
+    if (ui.status) ui.status.textContent = "Connecting to your AI Employee…";
     try {
       const data = await apiFetch(`/api/demo-token?agent_id=${encodeURIComponent(agentObj.id)}`);
-      if (!data.token || !data.url) throw new Error(data.detail || "Missing LiveKit room token");
+      if (!data.token || !data.url) throw new Error(data.detail || "Missing voice room token");
       const LK = window.LivekitClient;
-      if (!LK?.Room) throw new Error("LiveKit WebRTC client is still loading — try again in a second.");
+      if (!LK?.Room) throw new Error("Voice WebRTC client is still loading — try again in a second.");
 
       const room = new LK.Room({ adaptiveStream: true, dynacast: true });
       activeLiveRoom = room;
@@ -404,22 +406,37 @@ async function renderOverview(me, signal) {
     ["1. Workspace Active", true, "settings"],
     ["2. Pick Industry & Describe Job", agents.length > 0, "agents"],
     ["3. Generate AI Employee", agents.length > 0, "agents"],
-    ["4. Select Voice & Language", agents.some((a) => a.tts_voice_id), "agents"],
-    ["5. Import Sarvam Phone Number", numbers.length > 0, "numbers"],
-    ["6. Assign Number to Agent", numbers.some((n) => n.assigned_agent_id), "numbers"],
-    ["7. Place Confirmed / WebRTC Test Call", ov.total_calls > 0, "agents"],
+    ["4. Select Voice & Language", agents.some((a) => a.tts_voice_id), "voice_studio"],
+    ["5. Buy a Phone Number", numbers.length > 0, "numbers"],
+    ["6. Assign Number to AI Employee", numbers.some((n) => n.assigned_agent_id), "numbers"],
+    ["7. Place Confirmed / Browser Test Call", ov.total_calls > 0, "agents"],
     ["8. Import Leads CSV", leads.length > 0, "leads"],
     ["9. Create First Campaign", campList.length > 0, "campaigns"],
   ];
   const completedCount = wizardSteps.filter((w) => w[1]).length;
+  const firstAgent = agents[0] || null;
+  const bal = Number(bill.wallet?.available_balance ?? bill.wallet?.balance_inr ?? 0);
 
   contentEl.innerHTML = `
-    <section class="vk-briefing" aria-live="polite">
-      <div class="vk-briefing-glow" aria-hidden="true"></div>
-      <p class="vk-briefing-greeting">${greetingLine()}</p>
-      <h2 class="vk-briefing-line">${ov.total_leads} lead${ov.total_leads === 1 ? "" : "s"} in your pipeline — ${ov.total_calls} call${ov.total_calls === 1 ? "" : "s"} handled.</h2>
-      <p class="vk-briefing-sub">Plan: ${esc(bill.plan.name)} (${esc(bill.minutes_used)} / ${esc(bill.included_minutes)} included minutes · Wallet: ${esc(bill.currency)} ${esc(bill.wallet?.available_balance)}).</p>
-    </section>
+    <div class="card" style="background:linear-gradient(135deg,#F8FAFF 0%,#F5F3FF 100%);border:1px solid #DDD6FE">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px">
+        <div style="max-width:620px">
+          <span class="section-label">Workspace Launch</span>
+          <h2 style="margin:4px 0 6px">${ov.total_calls > 0 ? "Your AI calling workspace is live." : "Launch your AI calling team in 3 steps."}</h2>
+          <p class="muted" style="margin:0 0 12px">${greetingLine()} · ${ov.total_leads} lead${ov.total_leads === 1 ? "" : "s"} · ${ov.total_calls} call${ov.total_calls === 1 ? "" : "s"} handled · Balance: <strong>${esc(bill.currency || "INR")} ${bal.toFixed(2)}</strong></p>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <span class="tag ${agents.length ? "tag-ok" : "tag-muted"}">${agents.length ? "✓" : "1"} Create AI Employee</span>
+            <span class="tag ${bal > 0 ? "tag-ok" : "tag-muted"}">${bal > 0 ? "✓" : "2"} Add credits</span>
+            <span class="tag ${numbers.length ? "tag-ok" : "tag-muted"}">${numbers.length ? "✓" : "3"} Get your number</span>
+            <span class="tag ${ov.total_calls > 0 ? "tag-ok" : "tag-muted"}">${ov.total_calls > 0 ? "✓" : "4"} Start calling</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary btn-voicely" id="hero-add-credits-btn">Add credits →</button>
+          <button type="button" class="btn btn-secondary" id="hero-buy-number-btn">Buy a number</button>
+        </div>
+      </div>
+    </div>
 
     <div class="metric-strip card">
       <div class="metric-cell"><span class="section-label">Calls</span><strong class="metric-value">${esc(crmSum.calls_made ?? ov.total_calls)}</strong><span class="metric-meta">${esc(crmSum.successful_calls ?? 0)} ok · ${esc(crmSum.failed_calls ?? 0)} failed · ${esc(ov.total_minutes)}m</span></div>
@@ -429,8 +446,38 @@ async function renderOverview(me, signal) {
     </div>
 
     <div class="card">
+      <h3 style="margin:0 0 12px">Quick Actions</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+        <button type="button" class="card" data-wiz-tab="agents" style="padding:14px;margin:0;text-align:left;cursor:pointer">
+          <strong>${firstAgent ? `Open ${esc(firstAgent.name)}` : "Create AI Employee"}</strong>
+          <div class="muted" style="font-size:12px;margin-top:4px">The call script, voice, and what it knows.</div>
+        </button>
+        <button type="button" class="card" data-wiz-tab="agents" style="padding:14px;margin:0;text-align:left;cursor:pointer">
+          <strong>All employees (${agents.length})</strong>
+          <div class="muted" style="font-size:12px;margin-top:4px">Everyone on your team, in one place.</div>
+        </button>
+        <button type="button" class="card" data-wiz-tab="billing" style="padding:14px;margin:0;text-align:left;cursor:pointer">
+          <strong>Add credits</strong>
+          <div class="muted" style="font-size:12px;margin-top:4px">Calls are paid by the minute.</div>
+        </button>
+        <button type="button" class="card" data-wiz-tab="numbers" style="padding:14px;margin:0;text-align:left;cursor:pointer">
+          <strong>Get your number</strong>
+          <div class="muted" style="font-size:12px;margin-top:4px">Buy a ₹549/mo number for inbound &amp; outbound calls.</div>
+        </button>
+        <button type="button" class="card" data-wiz-tab="voice_studio" style="padding:14px;margin:0;text-align:left;cursor:pointer">
+          <strong>Voice Studio &amp; Cloning</strong>
+          <div class="muted" style="font-size:12px;margin-top:4px">Telugu, Hindi, English voices or clone your own.</div>
+        </button>
+        <button type="button" class="card" data-wiz-tab="leads" style="padding:14px;margin:0;text-align:left;cursor:pointer">
+          <strong>Leads &amp; Results (${leads.length})</strong>
+          <div class="muted" style="font-size:12px;margin-top:4px">Import contacts, track outcomes, and follow up.</div>
+        </button>
+      </div>
+    </div>
+
+    <div class="card">
       <div class="card-header-row" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:12px">
-        <div><span class="section-label">9-Step Launch Checklist</span><h3 style="margin:2px 0 0">First-Login Onboarding Wizard (${completedCount}/9 complete)</h3></div>
+        <div><span class="section-label">Launch Checklist</span><h3 style="margin:2px 0 0">Setup Progress (${completedCount}/9 complete)</h3></div>
         <button type="button" class="btn btn-primary btn-sm btn-voicely" id="wizard-go-next">${agents.length ? "Open AI Employees →" : "Hire AI Employee →"}</button>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px">
@@ -441,6 +488,8 @@ async function renderOverview(me, signal) {
       </div>
     </div>`;
 
+  document.getElementById("hero-add-credits-btn")?.addEventListener("click", () => selectTab("billing"));
+  document.getElementById("hero-buy-number-btn")?.addEventListener("click", () => selectTab("numbers"));
   document.getElementById("wizard-go-next")?.addEventListener("click", () => selectTab("agents"));
   contentEl.querySelectorAll("[data-wiz-tab]").forEach((b) => {
     b.addEventListener("click", () => selectTab(b.dataset.wizTab));
@@ -470,93 +519,188 @@ async function renderAgents() {
     seenVoices.add(key);
     voiceOptions.push(v);
   }
-  const languageOptions = (catalogRes.languages || [{ code: "en-in", label: "English (India)" }, { code: "hi", label: "Hindi" }, { code: "te", label: "Telugu" }]).slice(0, 12);
+  const liveCount = agents.filter((a) => a.is_active).length;
+  const draftCount = agents.length - liveCount;
+  const defaultVoiceByLang = { "te-IN": "sarvam|kavya", "hi-IN": "sarvam|priya", "en-IN": "sarvam|ritu", "ta-IN": "sarvam|shruti", "kn-IN": "sarvam|suhani" };
 
   contentEl.innerHTML = `
-    <div id="agent-ready-banner"></div>
-    <div class="card">
-      <div class="card-header-row" style="margin-bottom:8px">
-        <div><span class="section-label">Guided AI Employee Setup</span><h3 style="margin:4px 0 0">Answer Setup Questions or Pick an Industry Template</h3></div>
-        <span class="tag tag-info">Voicely Builder</span>
+    <div id="ai-studio-mount"></div>
+    <div class="card" style="margin-bottom:18px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+        <div>
+          <h3 style="margin:0">AI employees</h3>
+          <div class="muted" style="font-size:12.5px">One employee per job. Give it a number to go live.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input class="input input-sm" id="ag-search-input" placeholder="Search name or role…" style="width:180px" />
+          <button type="button" class="btn btn-primary btn-voicely btn-sm" id="ag-scroll-hire">+ New employee</button>
+        </div>
       </div>
-      <p class="muted" style="margin:4px 0 10px;font-size:12.5px">Click any industry template below to prefill answers, customize your questions, generate your AI Employee, and launch a <strong>Browser Demo Call</strong> immediately.</p>
-      <div class="vk-template-grid">
-        ${templates.map((t) => `
-          <button type="button" class="card" data-tpl-id="${esc(t.id)}">
-            <strong style="font-size:13px">${esc(t.name)}</strong>
-            <span class="muted" style="display:block;font-size:11.5px">${esc(t.purpose.slice(0, 72))}…</span>
-          </button>`).join("")}
+      <div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap">
+        <button type="button" class="vp-chip active" data-ag-filter="all">All ${agents.length}</button>
+        <button type="button" class="vp-chip" data-ag-filter="live">Live ${liveCount}</button>
+        <button type="button" class="vp-chip" data-ag-filter="draft">Draft ${draftCount}</button>
       </div>
-      <form id="create-agent-form" style="display:grid;gap:12px;margin-top:12px">
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
-          <label class="field"><span>Q1. What is your Business / Brand Name?</span><input class="input" name="business_name" placeholder="e.g. Green Park Realty" required /></label>
-          <label class="field"><span>Q2. What should your AI Employee be named?</span><input class="input" name="agent_name" placeholder="e.g. Priya" required /></label>
+      <div id="ag-cards-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px">
+        ${agents.map((a) => {
+          const initials = esc((a.name || "A").slice(0, 1).toUpperCase());
+          const st = a.is_active ? "live" : "draft";
+          return `
+          <div class="card" data-ag-card="${st}" data-ag-name="${esc((a.name || "") + " " + (a.purpose || "")).toLowerCase()}" style="margin:0;padding:16px">
+            <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
+              <div style="display:flex;gap:10px;align-items:center">
+                <div style="width:38px;height:38px;border-radius:10px;background:#EDE9FE;color:#5B21B6;font-weight:700;display:flex;align-items:center;justify-content:center">${initials}</div>
+                <div>
+                  <strong style="font-size:15px">${esc(a.name || a.id)}</strong>
+                  <div class="muted" style="font-size:12px">${esc((a.languages || ["te-IN"]).join(", "))} · ${esc(a.tts_voice_id || "kavya")}</div>
+                </div>
+              </div>
+              <span class="tag ${a.is_active ? "tag-ok" : "tag-muted"}">${a.is_active ? "Live" : "Draft"}</span>
+            </div>
+            <p class="muted" style="font-size:12.5px;margin:10px 0">${esc((a.purpose || a.description || "AI Voice Employee").slice(0, 110))}</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+              <button type="button" class="btn btn-secondary btn-sm" data-demo-agent="${esc(a.id)}">Test call</button>
+              <button type="button" class="btn btn-primary btn-voicely btn-sm" data-open-agent="${esc(a.id)}">Open →</button>
+            </div>
+          </div>`;
+        }).join("")}
+        <button type="button" id="ag-dashed-hire" style="border:2px dashed #C4B5FD;border-radius:14px;background:#FAF5FF;padding:22px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:150px">
+          <span style="width:36px;height:36px;border-radius:999px;background:#5B4BFF;color:#fff;font-size:20px;display:inline-flex;align-items:center;justify-content:center">+</span>
+          <strong>Hire a new employee</strong>
+          <span class="muted" style="font-size:12px">Describe a job in one sentence — ready in seconds</span>
+        </button>
+      </div>
+    </div>
+
+    <div id="hire-employee-box" style="background:linear-gradient(135deg,#1E1B4B 0%,#312E81 55%,#1E1B4B 100%);color:#fff;border-radius:16px;padding:22px;margin-bottom:18px;box-shadow:0 12px 32px rgba(30,27,75,.22)">
+      <form id="create-agent-form">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <h3 style="margin:0;color:#fff;font-size:18px">What should your AI employee do?</h3>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#E0E7FF">in
+              <select name="language" id="builder-lang-select" style="background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:4px 8px">
+                <option value="te-IN" style="color:#111" selected>Telugu</option>
+                <option value="hi-IN" style="color:#111">Hindi</option>
+                <option value="en-IN" style="color:#111">English</option>
+                <option value="ta-IN" style="color:#111">Tamil</option>
+                <option value="kn-IN" style="color:#111">Kannada</option>
+              </select>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:#C7D2FE">
+              <input type="checkbox" name="natural_spoken" checked /> Natural spoken
+            </label>
+          </div>
+          <span class="tag" style="background:rgba(255,255,255,.14);color:#E0E7FF">Easy Builder</span>
         </div>
-        <label class="field"><span>Q3. What should this AI employee do on calls? (Goal &amp; workflow)</span>
-          <textarea class="input" name="description" rows="2" minlength="10" maxlength="8000" placeholder="Greet leads politely, qualify budget and location, answer verified questions, and book an appointment." required></textarea>
-        </label>
-        <label class="field"><span>Q4. How should the agent greet callers?</span>
-          <input class="input" name="greeting" placeholder="Namaste! Thanks for calling. How can I help you today?" />
-        </label>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">
-          <label class="field"><span>Q5. Key questions the agent must ask callers</span>
-            <textarea class="input" name="qualification_questions" rows="2" placeholder="What is your budget?&#10;Which location or branch do you prefer?"></textarea>
-          </label>
-          <label class="field"><span>Q6. Rules &amp; when to escalate to a human</span>
-            <textarea class="input" name="escalation_rule" rows="2" placeholder="Never invent unverified prices or discounts; escalate urgent complaints to a manager."></textarea>
-          </label>
+
+        <textarea class="input" name="description" rows="3" minlength="10" maxlength="8000" required
+          placeholder="Call my old customer list and ask if they are still interested in booking a demo or visit..."
+          style="background:rgba(15,23,42,.45);color:#fff;border:1px solid rgba(255,255,255,.18);border-radius:12px;padding:12px;font-size:14px;width:100%"></textarea>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:12px 0">
+          ${[["instant","Instant","Calls new leads in seconds"],["bulk","Bulk","Works through a list"],["inbound","Inbound","Answers your incoming calls"]].map(([m, title, sub], i) => `
+            <label style="display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-radius:10px;border:1px solid ${i === 1 ? "#818CF8" : "rgba(255,255,255,.16)"};background:${i === 1 ? "rgba(91,75,255,.32)" : "rgba(255,255,255,.06)"};cursor:pointer" data-mode-card="${m}">
+              <input type="radio" name="call_mode" value="${m}" ${i === 1 ? "checked" : ""} style="margin-top:3px" />
+              <div><strong style="display:block;font-size:13px;color:#fff">${title}</strong><span style="font-size:11.5px;color:#C7D2FE">${sub}</span></div>
+            </label>`).join("")}
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end">
-          <label class="field"><span>Primary Language</span><select class="input" name="language">${languageOptions.map((l) => `<option value="${esc(l.code)}">${esc(l.label)}</option>`).join("")}</select></label>
-          <label class="field"><span>Voice</span>
-            <select class="input" name="voice" id="builder-voice-select">
-              ${voiceOptions.map((v) => `<option value="${esc(v.provider)}|${esc(v.id)}">${esc(v.name)} (${esc(v.gender || "neutral")}${v.quality ? ` · ${esc(v.quality)}` : ""})</option>`).join("") || `<option value="sarvam|kavya">Kavya (female)</option>`}
-            </select>
-          </label>
-          <button type="button" class="btn btn-secondary" id="preview-voice-btn">▶ Preview Voice</button>
-          <button class="btn btn-primary btn-voicely btn-voicely--soft" type="submit">Create &amp; Unlock Browser Demo</button>
+
+        <details style="margin:8px 0 12px;background:rgba(255,255,255,.06);border-radius:10px;padding:8px 12px">
+          <summary style="cursor:pointer;font-size:12.5px;color:#E0E7FF">Optional: Customize name, voice &amp; questions</summary>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:10px">
+            <label class="field"><span style="color:#E0E7FF">Business Name</span><input class="input" name="business_name" value="${esc(currentOrgName || "My Business")}" /></label>
+            <label class="field"><span style="color:#E0E7FF">Employee Name</span><input class="input" name="agent_name" placeholder="Auto-generated (e.g. Kavya)" /></label>
+            <label class="field"><span style="color:#E0E7FF">Voice</span>
+              <select class="input" name="voice" id="builder-voice-select">
+                ${voiceOptions.map((v) => `<option value="${esc(v.provider)}|${esc(v.id)}">${esc(v.name)} (${esc(v.gender || "neutral")})</option>`).join("") || `<option value="sarvam|kavya">Kavya (female)</option>`}
+              </select>
+            </label>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:8px">
+            <label class="field"><span style="color:#E0E7FF">Greeting</span><input class="input" name="greeting" placeholder="Optional custom greeting…" /></label>
+            <label class="field"><span style="color:#E0E7FF">Key Questions (one per line)</span><textarea class="input" name="qualification_questions" rows="2" placeholder="Optional questions…"></textarea></label>
+          </div>
+        </details>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+          <div style="display:flex;gap:8px;align-items:center">
+            <button type="button" class="btn btn-secondary btn-sm" id="preview-voice-btn">▶ Preview Voice</button>
+            <span id="create-agent-status" style="font-size:12.5px;color:#E0E7FF" role="status"></span>
+          </div>
+          <button class="btn btn-primary" type="submit" style="background:#fff;color:#1E1B4B;font-weight:700">Continue →</button>
         </div>
-        <div id="create-agent-status" class="muted" style="margin-top:4px" role="status"></div>
       </form>
     </div>
 
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px">
-      ${agents.map((a) => `
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
-            <h3 style="margin:0">${esc(a.name || a.id)}</h3>
-            <span class="tag ${a.is_active ? "tag-ok" : "tag-muted"}">${esc(a.metadata?.lifecycle_state || (a.is_active ? "published" : "draft"))}</span>
-          </div>
-          <p class="muted" style="margin:6px 0">${esc((a.languages || ["en-in"]).join(", "))} · ${esc(a.tts_voice_id || "kavya")}</p>
-          <p class="muted" style="font-size:13px">${esc(a.purpose || a.description || "AI Voice Employee")}</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-            <button type="button" class="btn btn-primary btn-voicely btn-sm" data-demo-agent="${esc(a.id)}">Browser Demo Call</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-open-agent="${esc(a.id)}">Open Workspace →</button>
-          </div>
-        </div>`).join("") || `<div class="card muted">No AI employees created yet. Answer the setup questions above to build your first agent.</div>`}
+    <div class="card">
+      <h3 style="margin:0 0 10px">Templates</h3>
+      <div class="vk-template-grid">
+        ${templates.map((t) => `
+          <button type="button" class="card" data-tpl-id="${esc(t.id)}" style="margin:0;text-align:left;cursor:pointer">
+            <strong style="font-size:13.5px">${esc(t.name)}</strong>
+            <span class="muted" style="display:block;font-size:12px;margin-top:4px">${esc(t.purpose.slice(0, 85))}…</span>
+          </button>`).join("")}
+      </div>
     </div>`;
+
+  const studioMount = document.getElementById("ai-studio-mount");
+  if (studioMount) {
+    renderAiAgentStudio(studioMount, {
+      currentOrgName: currentOrgName || "My Business",
+      onTestAgent: (agent) => openInDashboardCallModal(agent),
+      onPublished: () => {
+        setTimeout(() => renderAgents(), 1200);
+      },
+    });
+  }
+
+  document.getElementById("ag-scroll-hire")?.addEventListener("click", () => {
+    document.getElementById("ai-studio-mount")?.scrollIntoView({ behavior: "smooth" });
+    document.getElementById("vs-biz-desc")?.focus();
+  });
+  document.getElementById("ag-dashed-hire")?.addEventListener("click", () => {
+    document.getElementById("ai-studio-mount")?.scrollIntoView({ behavior: "smooth" });
+    document.getElementById("vs-biz-desc")?.focus();
+  });
+
+  contentEl.querySelectorAll("[data-ag-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const f = btn.dataset.agFilter;
+      contentEl.querySelectorAll("[data-ag-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+      contentEl.querySelectorAll("[data-ag-card]").forEach((c) => {
+        c.style.display = f === "all" || c.dataset.agCard === f ? "" : "none";
+      });
+    });
+  });
+  document.getElementById("ag-search-input")?.addEventListener("input", (e) => {
+    const q = e.target.value.toLowerCase().trim();
+    contentEl.querySelectorAll("[data-ag-card]").forEach((c) => {
+      c.style.display = !q || (c.dataset.agName || "").includes(q) ? "" : "none";
+    });
+  });
+
+  document.getElementById("builder-lang-select")?.addEventListener("change", (e) => {
+    const targetVoice = defaultVoiceByLang[e.target.value] || "sarvam|kavya";
+    const voiceEl = document.getElementById("builder-voice-select");
+    if (voiceEl && [...voiceEl.options].some((o) => o.value === targetVoice)) voiceEl.value = targetVoice;
+  });
 
   contentEl.querySelectorAll("[data-tpl-id]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const t = templates.find((x) => x.id === btn.dataset.tplId);
       if (!t) return;
-      const bizEl = contentEl.querySelector("input[name=business_name]");
-      const nameEl = contentEl.querySelector("input[name=agent_name]");
-      const descEl = contentEl.querySelector("textarea[name=description]");
-      const greetEl = contentEl.querySelector("input[name=greeting]");
-      const qEl = contentEl.querySelector("textarea[name=qualification_questions]");
-      const escEl = contentEl.querySelector("textarea[name=escalation_rule]");
-      const langEl = contentEl.querySelector("select[name=language]");
+      const descEl = contentEl.querySelector("#create-agent-form textarea[name=description]");
+      const nameEl = contentEl.querySelector("#create-agent-form input[name=agent_name]");
+      const qEl = contentEl.querySelector("#create-agent-form textarea[name=qualification_questions]");
+      const langEl = document.getElementById("builder-lang-select");
       const voiceEl = document.getElementById("builder-voice-select");
-      if (bizEl && !bizEl.value.trim()) bizEl.value = currentOrgName || `${t.name} Team`;
-      if (nameEl && !nameEl.value.trim()) nameEl.value = `${t.name.split(" ")[0]} AI`;
       if (descEl) { descEl.value = t.description; descEl.focus(); }
-      if (greetEl) greetEl.value = `Namaste! Welcome to ${bizEl?.value || currentOrgName || t.name}. I am ${nameEl?.value || "your AI assistant"} — how can I assist you today?`;
+      if (nameEl && !nameEl.value.trim()) nameEl.value = `${t.name.split(" ")[0]} AI`;
       if (qEl) qEl.value = (t.qualification_questions || []).join("\n");
-      if (escEl) escEl.value = t.compliance_message || "Never invent unverified quotes; escalate complex requests to a human specialist.";
       if (langEl && [...langEl.options].some((o) => o.value === t.language)) langEl.value = t.language;
       const targetVoice = `${t.tts_provider}|${t.tts_voice_id}`;
       if (voiceEl && [...voiceEl.options].some((o) => o.value === targetVoice)) voiceEl.value = targetVoice;
+      document.getElementById("hire-employee-box")?.scrollIntoView({ behavior: "smooth" });
     });
   });
 
@@ -565,7 +709,7 @@ async function renderAgents() {
     const val = sel?.value || "sarvam|kavya";
     const [provider, voice_id] = val.split("|");
     const voiceLabel = sel?.options?.[sel.selectedIndex]?.textContent || voice_id;
-    const lang = contentEl.querySelector("select[name=language]")?.value || "en-in";
+    const lang = document.getElementById("builder-lang-select")?.value || "te-IN";
     const box = document.getElementById("create-agent-status");
     if (box) box.textContent = `Testing voice sample for ${voiceLabel}…`;
     const res = await apiFetch("/api/v2/agents/voices/preview", {
@@ -593,12 +737,15 @@ async function renderAgents() {
     const fd = new FormData(form);
     const status = document.getElementById("create-agent-status");
     const submitBtn = form.querySelector("button[type=submit]");
-    const voiceParts = String(fd.get("voice") || "sarvam|kavya").split("|");
+    const lang = String(fd.get("language") || "te-IN");
+    const voiceParts = String(fd.get("voice") || defaultVoiceByLang[lang] || "sarvam|kavya").split("|");
     const qList = String(fd.get("qualification_questions") || "")
       .split(/\n|;/)
       .map((s) => s.trim())
       .filter(Boolean);
-    if (status) status.textContent = "Generating AI employee from your setup answers…";
+    const autoName = String(fd.get("agent_name") || "").trim() || (lang === "te-IN" ? "Kavya AI" : lang === "hi-IN" ? "Priya AI" : "Ritu AI");
+    const bizName = String(fd.get("business_name") || "").trim() || currentOrgName || "My Business";
+    if (status) status.textContent = "Building your AI employee…";
     if (submitBtn) submitBtn.disabled = true;
     try {
       const created = await apiFetch("/api/agents/create-from-description", {
@@ -606,14 +753,14 @@ async function renderAgents() {
         body: JSON.stringify({
           description: fd.get("description"),
           use_cases: ["lead qualification", "appointment booking", "CRM summary"],
-          language: fd.get("language"),
+          language: lang,
           tts_provider: voiceParts[0],
           tts_voice_id: voiceParts[1],
-          business_name: fd.get("business_name"),
-          agent_name: fd.get("agent_name"),
+          business_name: bizName,
+          agent_name: autoName,
           greeting: fd.get("greeting") || null,
           qualification_questions: qList,
-          escalation_rule: fd.get("escalation_rule") || null,
+          escalation_rule: null,
         }),
       });
       const newAgent = created?.data?.agent || created?.agent || {};
@@ -742,7 +889,152 @@ async function renderAgentWorkspace() {
     const post = config.post_call_action || {};
     panel.innerHTML = `<div class="card"><h3>Post-Call Outcomes</h3><p class="muted">Delivery: <strong>${esc(post.delivery_method || "webhook")}</strong> · Summary: ${post.include_summary ? "Yes" : "No"} · Transcript: ${post.include_full_transcript ? "Yes" : "No"}</p></div>`;
   } else if (agentWorkspaceTab === "voice") {
-    panel.innerHTML = `<div class="card"><h3>Voice &amp; Language</h3><p class="muted">Voice: <strong>${esc(agent.tts_voice_id || "kavya")}</strong> · Languages: ${esc((agent.languages || []).join(", "))}</p></div>`;
+    const curLang = (Array.isArray(agent.languages) && agent.languages[0]) || "te-IN";
+    const curAlso = new Set(Array.isArray(agent.languages) ? agent.languages : [curLang]);
+    const curVoice = agent.tts_voice_id || "kavya";
+    const curAmbient = agent.metadata?.ambient_sound || "call_centre";
+    const curVol = agent.metadata?.ambient_volume ?? 15;
+    panel.innerHTML = `
+      <div class="vp-grid">
+        <div class="card">
+          <h3 style="margin-top:0">Language &amp; Ambient</h3>
+          <label class="field"><span>Primary language</span>
+            <select class="input" id="ag-v-lang">
+              <optgroup label="Primary Languages">
+                <option value="te-IN" ${curLang === "te-IN" ? "selected" : ""}>Telugu</option>
+                <option value="hi-IN" ${curLang === "hi-IN" ? "selected" : ""}>Hindi</option>
+                <option value="en-IN" ${curLang === "en-IN" ? "selected" : ""}>English</option>
+              </optgroup>
+              <optgroup label="Other Languages">
+                <option value="ta-IN" ${curLang === "ta-IN" ? "selected" : ""}>Tamil</option>
+                <option value="kn-IN" ${curLang === "kn-IN" ? "selected" : ""}>Kannada</option>
+                <option value="ml-IN" ${curLang === "ml-IN" ? "selected" : ""}>Malayalam</option>
+                <option value="mr-IN" ${curLang === "mr-IN" ? "selected" : ""}>Marathi</option>
+              </optgroup>
+            </select>
+          </label>
+          <div style="margin:10px 0">
+            <div class="muted" style="font-size:12px;margin-bottom:6px">Also speaks</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px" id="ag-v-also">
+              ${[["te-IN","Telugu"],["hi-IN","Hindi"],["en-IN","English"],["ta-IN","Tamil"],["kn-IN","Kannada"],["ml-IN","Malayalam"],["mr-IN","Marathi"]].map(([code, lbl]) =>
+                `<button type="button" class="vp-chip ${curAlso.has(code) ? "active" : ""}" data-also-code="${code}">${lbl}</button>`
+              ).join("")}
+            </div>
+          </div>
+          <div style="margin-top:14px">
+            <div class="muted" style="font-size:12px;margin-bottom:6px">Ambient sound</div>
+            ${[["office","Office","Phone, typing, quiet paperwork"],["call_centre","Call centre","Busy floor, murmur of agents"],["cafe","Restaurant / café","Chatter, clinking plates"],["quiet","Quiet room","Calm room tone, no chatter"],["retail","Retail store","Store floor, distant voices"]].map(([id, title, sub]) =>
+              `<div class="vp-ambient-item ${curAmbient === id ? "active" : ""}" data-amb="${id}"><div><strong>${title}</strong><div class="muted" style="font-size:11.5px">${sub}</div></div><span>${curAmbient === id ? "✓" : ""}</span></div>`
+            ).join("")}
+            <label class="field" style="margin-top:8px"><span>Volume (<span id="ag-v-vol-lbl">${curVol}%</span>)</span>
+              <input type="range" id="ag-v-vol" min="0" max="50" value="${curVol}" />
+            </label>
+          </div>
+          <button type="button" class="btn btn-primary btn-voicely" id="ag-v-save" style="width:100%;margin-top:10px">Save Voice Settings</button>
+          <div id="ag-v-msg" class="muted" style="font-size:12px;margin-top:6px"></div>
+        </div>
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <h3 style="margin:0">Select Voice</h3>
+            <span class="tag tag-info">Selected: <strong id="ag-v-selected-lbl">${esc(curVoice)}</strong></span>
+          </div>
+          <p class="muted" style="font-size:12.5px;margin:4px 0 10px">Organized by language &amp; quality. Open <strong>Voice Studio &amp; Cloning</strong> to clone your own voice.</p>
+          <audio id="ag-v-audio" controls hidden style="width:100%;margin-bottom:10px"></audio>
+          <div id="ag-v-catalog" class="muted">Loading voices…</div>
+        </div>
+      </div>`;
+
+    let chosenVoice = curVoice;
+    let chosenProv = agent.tts_provider || "sarvam";
+    let chosenAmbient = curAmbient;
+
+    panel.querySelectorAll("#ag-v-also [data-also-code]").forEach((ch) => {
+      ch.addEventListener("click", () => ch.classList.toggle("active"));
+    });
+    panel.querySelectorAll("[data-amb]").forEach((el) => {
+      el.addEventListener("click", () => {
+        chosenAmbient = el.dataset.amb;
+        panel.querySelectorAll("[data-amb]").forEach((x) => x.classList.toggle("active", x === el));
+      });
+    });
+    document.getElementById("ag-v-vol")?.addEventListener("input", (e) => {
+      const lbl = document.getElementById("ag-v-vol-lbl");
+      if (lbl) lbl.textContent = `${e.target.value}%`;
+    });
+
+    const loadAgentVoices = async () => {
+      const lang = document.getElementById("ag-v-lang")?.value || "te-IN";
+      const out = await apiFetch(`/api/v2/voice-studio/voices?language=${encodeURIComponent(lang)}`).catch(() => ({ voices: [] }));
+      const list = out.voices || [];
+      const prem = list.filter((v) => v.tier === "premium");
+      const std = list.filter((v) => v.tier !== "premium");
+      const renderCol = (items, title, badge) => `
+        <div class="vp-col">
+          <div class="vp-col-head"><strong>${title} (${items.length})</strong><span class="tag tag-muted">${badge}</span></div>
+          ${items.slice(0, 10).map((v) => {
+            const vid = v.voice_id || v.id;
+            const prov = v.provider || "sarvam";
+            const isSel = String(chosenVoice) === String(vid);
+            return `<div class="vp-voice-card ${isSel ? "selected" : ""}" data-pick-vid="${esc(vid)}" data-pick-prov="${esc(prov)}">
+              <button type="button" class="vp-play-btn" data-play-vid="${esc(vid)}" data-play-prov="${esc(prov)}" title="Preview">▶</button>
+              <div style="flex:1;min-width:0">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <strong>${esc(v.name || vid)}</strong>
+                  ${v.gender ? `<span class="tag tag-muted">${esc(v.gender)}</span>` : ""}
+                  ${v.badge ? `<span class="vp-badge">${esc(v.badge)}</span>` : ""}
+                </div>
+                <div class="muted" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v.description || "")}</div>
+              </div>
+            </div>`;
+          }).join("") || `<p class="muted" style="font-size:12px">No voices in this tier for this language.</p>`}
+        </div>`;
+      const cat = document.getElementById("ag-v-catalog");
+      if (cat) cat.innerHTML = `<div class="vp-cols">${renderCol(prem, "Premium voices", "Most lifelike")}${renderCol(std, "Standard voices", "Everyday")}</div>`;
+      cat?.querySelectorAll("[data-pick-vid]").forEach((card) => {
+        card.addEventListener("click", (e) => {
+          if (e.target.closest("[data-play-vid]")) return;
+          chosenVoice = card.dataset.pickVid;
+          chosenProv = card.dataset.pickProv;
+          cat.querySelectorAll("[data-pick-vid]").forEach((c) => c.classList.toggle("selected", c === card));
+          const lbl = document.getElementById("ag-v-selected-lbl");
+          if (lbl) lbl.textContent = chosenVoice;
+        });
+      });
+      cat?.querySelectorAll("[data-play-vid]").forEach((btn) => {
+        btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const res = await apiFetch("/api/v2/voice-studio/preview", {
+            method: "POST",
+            body: JSON.stringify({ provider: btn.dataset.playProv, voice: btn.dataset.playVid, text: lang === "te-IN" ? "నమస్కారం! Voicely AI కి స్వాగతం." : lang === "hi-IN" ? "नमस्ते! Voicely AI में आपका स्वागत है।" : "Hello! Welcome to Voicely AI.", language: lang }),
+          });
+          if (res.audio_base64) {
+            const a = document.getElementById("ag-v-audio");
+            a.src = `data:${res.audio_mime || "audio/mpeg"};base64,${res.audio_base64}`;
+            a.hidden = false;
+            a.play().catch(() => {});
+          }
+        });
+      });
+    };
+    document.getElementById("ag-v-lang")?.addEventListener("change", loadAgentVoices);
+    loadAgentVoices();
+
+    document.getElementById("ag-v-save")?.addEventListener("click", async () => {
+      const primary = document.getElementById("ag-v-lang")?.value || "te-IN";
+      const also = [...panel.querySelectorAll("#ag-v-also .vp-chip.active")].map((c) => c.dataset.alsoCode);
+      if (!also.includes(primary)) also.unshift(primary);
+      await apiFetch(`/api/agents/${encodeURIComponent(selectedAgentId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          languages: also,
+          tts_provider: chosenProv,
+          tts_voice_id: chosenVoice,
+          metadata: { ...(agent.metadata || {}), ambient_sound: chosenAmbient, ambient_volume: Number(document.getElementById("ag-v-vol")?.value || 15) },
+        }),
+      });
+      const m = document.getElementById("ag-v-msg");
+      if (m) m.textContent = "Saved voice & ambient settings.";
+    });
   } else if (agentWorkspaceTab === "safety") {
     panel.innerHTML = `
       <form id="agent-safety-form" class="card">
@@ -811,27 +1103,27 @@ async function renderAgentWorkspace() {
     panel.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
         <div class="card">
-          <span class="section-label">LiveKit WebRTC</span>
+          <span class="section-label">Browser Voice</span>
           <h3 style="margin:2px 0 6px">Live Browser Voice Call</h3>
           <p class="muted" style="margin:0 0 12px;font-size:13px">Talk directly to <strong>${esc(agent.name || "this agent")}</strong> inside your dashboard — zero page redirects and zero PSTN credits used.</p>
           <div id="agent-inline-livecall"></div>
         </div>
         <form id="sip-outbound-test-form" class="card">
-          <span class="section-label">LiveKit SIP / Twilio</span>
-          <h3 style="margin:2px 0 6px">Outbound Phone Call (No Sarvam)</h3>
-          <p class="muted">Dial any phone number directly via your configured LiveKit SIP / Twilio trunk (<code>OUTBOUND_TRUNK_ID</code>). Est. 2-min cost: <strong>${esc(est.currency || "INR")} ${esc(est.estimated_total || "7.98")}</strong>.</p>
+          <span class="section-label">Direct Outbound</span>
+          <h3 style="margin:2px 0 6px">Outbound Phone Call</h3>
+          <p class="muted">Dial any phone number directly from your workspace trunk. Est. 2-min cost: <strong>${esc(est.currency || "INR")} ${esc(est.estimated_total || "7.98")}</strong>.</p>
           <label class="field"><span>Destination Number</span><input class="input" name="phone" placeholder="+919876543210" required /></label>
           <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" name="confirmed" required /> <span>I confirm placing a live PSTN call and accept credit usage.</span></label>
-          <button class="btn btn-primary btn-voicely" type="submit">Call via LiveKit SIP</button>
+          <button class="btn btn-primary btn-voicely" type="submit">Place Outbound Call</button>
           <div id="sip-test-status" class="muted" style="margin-top:8px"></div>
         </form>
         <form id="sarvam-confirmed-test-form" class="card">
-          <h3>Sarvam Phone Test Call (Confirmation Required)</h3>
-          <p class="muted">Need a live PSTN number? ${assignedNum ? `Using assigned DID <strong>${esc(assignedNum.e164_number)}</strong>.` : `Buy a ₹549 Sarvam number &amp; assign it to go live.`} Est. 2-min cost: <strong>${esc(est.currency || "INR")} ${esc(est.estimated_total || "7.98")}</strong>.</p>
+          <h3>Verified Number Test Call (Confirmation Required)</h3>
+          <p class="muted">Need a live PSTN number? ${assignedNum ? `Using assigned DID <strong>${esc(assignedNum.e164_number)}</strong>.` : `Buy a ₹549/mo number &amp; assign it to go live.`} Est. 2-min cost: <strong>${esc(est.currency || "INR")} ${esc(est.estimated_total || "7.98")}</strong>.</p>
           ${!assignedNum ? `<button type="button" class="btn btn-secondary btn-sm" id="test-buy-number-btn" style="margin-bottom:10px">Buy ₹549 Number &amp; Assign →</button>` : ""}
-          <label class="field"><span>From Number</span><select class="input" name="from_number">${numbers.map((n) => `<option value="${esc(n.e164_number)}" ${String(n.assigned_agent_id || "") === String(selectedAgentId) ? "selected" : ""}>${esc(n.e164_number)}</option>`).join("") || `<option value="">Buy a ₹549 Sarvam number first</option>`}</select></label>
+          <label class="field"><span>From Number</span><select class="input" name="from_number">${numbers.map((n) => `<option value="${esc(n.e164_number)}" ${String(n.assigned_agent_id || "") === String(selectedAgentId) ? "selected" : ""}>${esc(n.e164_number)}</option>`).join("") || `<option value="">Buy a ₹549/mo number first</option>`}</select></label>
           <label class="field"><span>Destination Number (E.164)</span><input class="input" name="to_number" placeholder="+919876543210" required /></label>
-          <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" name="confirmed" required /> <span>I confirm placing a real Sarvam call and accept credit usage.</span></label>
+          <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" name="confirmed" required /> <span>I confirm placing a real phone call and accept credit usage.</span></label>
           <button class="btn btn-secondary" type="submit" ${numbers.length ? "" : "disabled"}>Confirm &amp; Dial Test Call</button>
           <div id="sarvam-test-status" class="muted" style="margin-top:8px"></div>
         </form>
@@ -925,7 +1217,7 @@ async function renderNumbers() {
       <div id="pool-buy-status" class="muted" style="margin-bottom:10px"></div>
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>Number</th><th>Type &amp; Carrier</th><th>Monthly Rental</th><th>Assign AI Employee</th><th>Action</th></tr></thead>
+          <thead><tr><th>Number</th><th>Type &amp; Region</th><th>Monthly Rental</th><th>Assign AI Employee</th><th>Action</th></tr></thead>
           <tbody>
             ${poolNumbers.length ? poolNumbers.map((pn) => {
               const pAmt = Number(pn.pool_price_inr || 549);
@@ -936,7 +1228,7 @@ async function renderNumbers() {
               return `
                 <tr data-pool-row-type="${numType}">
                   <td><strong>${esc(pn.e164_number)}</strong></td>
-                  <td><span class="tag tag-muted">${numType === "mobile" ? "Mobile" : "Landline"}</span> · ${esc(pn.provider)} · ${esc(pn.country || "IN")}</td>
+                  <td><span class="tag tag-muted">${numType === "mobile" ? "Mobile" : "Landline"}</span> · ${esc(pn.country || "IN")}</td>
                   <td><strong>₹${esc(pn.pool_price_inr || "549.00")}</strong> <span class="muted" style="font-size:11.5px">/mo flat</span></td>
                   <td>
                     <select class="input input-sm" data-pool-agent="${esc(pn.id)}">
@@ -962,12 +1254,12 @@ async function renderNumbers() {
       <div id="num-health-banner" class="muted" style="margin-bottom:8px"></div>
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>Number</th><th>Provider</th><th>Assigned Agent</th><th>Status</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Number</th><th>Channel</th><th>Assigned AI Employee</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
             ${numbers.map((n) => `
               <tr>
-                <td><strong>${esc(n.e164_number)}</strong>${n.from_pool ? ` <span class="tag tag-info">Pool ₹${esc(n.pool_price_inr || "549.00")}</span>` : ""}</td>
-                <td>${esc(n.provider)}</td>
+                <td><strong>${esc(n.e164_number)}</strong>${n.from_pool ? ` <span class="tag tag-info">₹${esc(n.pool_price_inr || "549.00")}/mo</span>` : ""}</td>
+                <td><span class="tag tag-muted">Voicely Voice</span></td>
                 <td>
                   <select class="input input-sm" data-assign-num="${esc(n.id)}">
                     <option value="">Unassigned</option>
@@ -984,19 +1276,19 @@ async function renderNumbers() {
                       : `<button type="button" class="btn btn-secondary btn-sm btn-danger-outline" data-num-remove="${esc(n.id)}" data-num-label="${esc(n.e164_number)}">Remove</button>`}
                   </div>
                 </td>
-              </tr>`).join("") || `<tr><td colspan="5" class="muted">No workspace phone numbers yet. Buy one from the ₹549 pool above or import your own Sarvam DID below.</td></tr>`}
+              </tr>`).join("") || `<tr><td colspan="5" class="muted">No workspace phone numbers yet. Buy a ₹549/mo number above or add an existing number below.</td></tr>`}
           </tbody>
         </table>
       </div>
     </div>
 
     <form id="import-sarvam-number-form" class="card">
-      <div class="card-head-brand" style="margin-bottom:8px"><span class="section-label">Bring Your Own DID</span><h3>Import Already-Owned Sarvam Number</h3></div>
-      <p class="muted" style="margin:0 0 10px;font-size:12.5px">${esc(sarvamInfo.message || "Purchase the number in Sarvam Console, then import it here.")}</p>
+      <div class="card-head-brand" style="margin-bottom:8px"><span class="section-label">Bring Your Own DID</span><h3>Add Existing Business Number</h3></div>
+      <p class="muted" style="margin:0 0 10px;font-size:12.5px">Already own an active E.164 number? Connect it to your workspace and assign it to an AI Employee.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end">
         <label class="field"><span>Number (E.164)</span><input class="input" name="e164_number" placeholder="+919876543210" pattern="\\+[1-9][0-9]{7,14}" required /></label>
-        <label class="field"><span>Assign Agent (optional)</span><select class="input" name="assigned_agent_id"><option value="">Unassigned</option>${agentOpts}</select></label>
-        <button class="btn btn-secondary" type="submit">Import Sarvam Number</button>
+        <label class="field"><span>Assign AI Employee (optional)</span><select class="input" name="assigned_agent_id"><option value="">Unassigned</option>${agentOpts}</select></label>
+        <button class="btn btn-secondary" type="submit">Add Existing Number</button>
       </div>
       <div id="import-sarvam-status" class="muted" style="margin-top:8px"></div>
     </form>`;
@@ -1054,7 +1346,7 @@ async function renderNumbers() {
               }
               await renderNumbers();
             },
-            `Sarvam Number ${e164} (₹${priceStr}/mo)`
+            `Phone Number ${e164} (₹${priceStr}/mo)`
           );
           btn.disabled = false;
           return;
@@ -1124,6 +1416,336 @@ async function renderNumbers() {
   });
 }
 
+async function renderVoiceStudio() {
+  const [libRes, agentsRes, consentsRes] = await Promise.all([
+    apiFetch("/api/v2/voice-studio/library").catch(() => ({ profiles: [] })),
+    apiFetch("/api/v2/agents").catch(() => ({ agents: [] })),
+    apiFetch("/api/v2/voice-studio/clone/consent").catch(() => ({ consents: [] })),
+  ]);
+  const profiles = libRes.profiles || [];
+  const agents = agentsRes.agents || [];
+  const consents = (consentsRes.consents || []).filter((c) => !c.consent_revoked_at);
+  const agentOpts = agents.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
+  const sampleTexts = {
+    "te-IN": "నమస్కారం! Voicely AI కి స్వాగతం.",
+    "hi-IN": "नमस्ते! Voicely AI में आपका स्वागत है।",
+    "en-IN": "Hello! Welcome to Voicely AI.",
+    "ta-IN": "வணக்கம்! Voicely AI க்கு வரவேற்கிறோம்.",
+    "kn-IN": "ನಮಸ್ಕಾರ! Voicely AI ಗೆ ಸ್ವಾಗತ.",
+  };
+
+  contentEl.innerHTML = `
+    <div id="vs-crm-status" class="muted" style="margin-bottom:10px"></div>
+    <div class="vp-grid">
+      <div class="card">
+        <span class="section-label">Language &amp; Environment</span>
+        <h3 style="margin:2px 0 12px">Voice Configuration</h3>
+        <label class="field"><span>Primary language</span>
+          <select class="input" id="vs-crm-lang">
+            <optgroup label="Primary Languages">
+              <option value="te-IN" selected>Telugu (te-IN)</option>
+              <option value="hi-IN">Hindi (hi-IN)</option>
+              <option value="en-IN">English (en-IN)</option>
+            </optgroup>
+            <optgroup label="Other Languages">
+              <option value="ta-IN">Tamil (ta-IN)</option>
+              <option value="kn-IN">Kannada (kn-IN)</option>
+              <option value="ml-IN">Malayalam (ml-IN)</option>
+              <option value="mr-IN">Marathi (mr-IN)</option>
+              <option value="gu-IN">Gujarati (gu-IN)</option>
+              <option value="bn-IN">Bengali (bn-IN)</option>
+              <option value="pa-IN">Punjabi (pa-IN)</option>
+            </optgroup>
+          </select>
+        </label>
+        <div style="margin:12px 0">
+          <div class="muted" style="font-size:12px;margin-bottom:6px">Also speaks</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px" id="vs-also-speaks">
+            ${[["te-IN","Telugu",true],["hi-IN","Hindi",true],["en-IN","English",true],["ta-IN","Tamil",false],["kn-IN","Kannada",false],["ml-IN","Malayalam",false],["mr-IN","Marathi",false]].map(([c,l,on]) =>
+              `<button type="button" class="vp-chip ${on ? "active" : ""}" data-vs-also="${c}">${l}</button>`
+            ).join("")}
+          </div>
+        </div>
+        <div style="margin-top:14px">
+          <div class="muted" style="font-size:12px;margin-bottom:6px">Ambient sound</div>
+          ${[["office","Office","Phone, typing, quiet paperwork"],["call_centre","Call centre","Busy floor, murmur of agents"],["cafe","Restaurant / café","Chatter, clinking plates"],["quiet","Quiet room","Calm room tone, no chatter"],["retail","Retail store","Store floor, distant voices"]].map(([id, title, sub], idx) =>
+            `<div class="vp-ambient-item ${idx === 1 ? "active" : ""}" data-vs-amb="${id}"><div><strong>${title}</strong><div class="muted" style="font-size:11.5px">${sub}</div></div></div>`
+          ).join("")}
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+          <div>
+            <span class="section-label">Perfect Talking Voices</span>
+            <h3 style="margin:2px 0">Voice Picker</h3>
+          </div>
+          <span class="tag tag-info" id="vs-selected-pill">Ready</span>
+        </div>
+        <div style="display:grid;grid-template-columns:2fr 1fr 1fr 2fr;gap:8px;align-items:end;margin-bottom:10px">
+          <label class="field"><span>Search voices</span><input class="input" id="vs-crm-search" placeholder="Search by name, style, or accent…" /></label>
+          <label class="field"><span>Mood</span>
+            <select class="input" id="vs-crm-mood">
+              <option value="">Any mood</option>
+              <option value="Warm">Warm</option>
+              <option value="Professional">Professional</option>
+              <option value="Confident">Confident</option>
+              <option value="Friendly">Friendly</option>
+            </select>
+          </label>
+          <label class="field"><span>Gender</span>
+            <select class="input" id="vs-crm-gender">
+              <option value="">Any gender</option>
+              <option value="female">Female</option>
+              <option value="male">Male</option>
+            </select>
+          </label>
+          <label class="field"><span>Preview text</span><input class="input" id="vs-crm-text" value="నమస్కారం! Voicely AI కి స్వాగతం." /></label>
+        </div>
+        <audio id="vs-crm-audio" controls hidden style="width:100%;margin-bottom:10px"></audio>
+        <div id="vs-crm-explore" class="muted">Loading voices…</div>
+      </div>
+    </div>
+
+    <div class="card" style="border-left:4px solid #5B4BFF">
+      <div class="card-head-brand" style="margin-bottom:10px">
+        <span class="section-label">Custom Voice Cloning</span>
+        <h3>Clone Your Own Voice (Consent Verified)</h3>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
+        <form id="vs-consent-form" style="border:1px solid var(--outpero-border);border-radius:12px;padding:14px">
+          <h4 style="margin-top:0">Step 1 · Voice Owner Consent</h4>
+          <p class="muted" style="font-size:12.5px">Required before cloning. Recorded with timestamp &amp; audit trail.</p>
+          <label class="field"><span>Consent Declaration</span>
+            <textarea class="input" name="consent_text" rows="2" required>I confirm that I am the voice owner or have explicit written permission to clone this voice for authorized business calls.</textarea>
+          </label>
+          <label style="display:flex;gap:8px;align-items:center;margin:8px 0;font-size:12.5px">
+            <input type="checkbox" required /> I authorize Voicely to generate speech from my voice sample.
+          </label>
+          <button type="submit" class="btn btn-secondary btn-sm">Grant Consent (${consents.length} active)</button>
+        </form>
+
+        <form id="vs-clone-form" style="border:1px solid var(--outpero-border);border-radius:12px;padding:14px">
+          <h4 style="margin-top:0">Step 2 · Upload Voice Sample &amp; Clone</h4>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <label class="field"><span>Cloned Voice Name</span><input class="input" name="name" required placeholder="e.g. Arjun Telugu Voice" /></label>
+            <label class="field"><span>Primary Language</span>
+              <select class="input" name="language">
+                <option value="te-IN" selected>Telugu (te-IN)</option>
+                <option value="hi-IN">Hindi (hi-IN)</option>
+                <option value="en-IN">English (en-IN)</option>
+                <option value="ta-IN">Tamil (ta-IN)</option>
+                <option value="kn-IN">Kannada (kn-IN)</option>
+              </select>
+            </label>
+          </div>
+          <label class="field" style="margin-top:8px"><span>Active Consent Record</span>
+            <select class="input" name="consent_record_id" id="vs-clone-consent-id" required>
+              ${consents.map((c) => `<option value="${esc(c.id)}">Consent ${esc(String(c.id).slice(0,8))} (${esc(String(c.consent_given_at || "").slice(0,10))})</option>`).join("") || `<option value="">Grant Step 1 Consent first…</option>`}
+            </select>
+          </label>
+          <label class="field" style="margin-top:8px"><span>Clean Audio Sample (MP3 / WAV / M4A, 30s–2m recommended)</span>
+            <input class="input" type="file" name="file" accept=".mp3,.wav,.m4a,.ogg,.webm,audio/*" required />
+          </label>
+          <button type="submit" class="btn btn-primary btn-voicely btn-sm" style="margin-top:10px" ${consents.length ? "" : "disabled"}>Clone Voice Now</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>My Voice Library (${profiles.length})</h3>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Voice Name</th><th>Type</th><th>Language</th><th>Assign to AI Employee</th><th>Action</th></tr></thead>
+        <tbody>
+          ${profiles.map((p) => `<tr>
+            <td><strong>${esc(p.name)}</strong></td>
+            <td><span class="tag ${p.voice_type === "cloned" ? "tag-info" : "tag-muted"}">${esc(p.voice_type === "cloned" ? "Cloned" : "Saved")}</span></td>
+            <td>${esc(p.language || "te-IN")}</td>
+            <td>
+              <select class="input input-sm" data-vs-agent="${esc(p.id)}">
+                <option value="">Select AI employee…</option>
+                ${agentOpts}
+              </select>
+            </td>
+            <td>
+              <div class="vk-row-actions">
+                <button type="button" class="btn btn-secondary btn-sm" data-vs-lib-prev-prov="${esc(p.provider || "sarvam")}" data-vs-lib-prev-vid="${esc(p.provider_voice_id || "kavya")}" data-vs-lib-prev-lang="${esc(p.language || "te-IN")}">Preview</button>
+                <button type="button" class="btn btn-primary btn-sm" data-vs-assign="${esc(p.id)}">Assign</button>
+                <button type="button" class="btn btn-secondary btn-sm btn-danger-outline" data-vs-del="${esc(p.id)}">Delete</button>
+              </div>
+            </td>
+          </tr>`).join("") || `<tr><td colspan="5" class="muted">No saved or cloned voices yet. Save any voice above or clone your own voice.</td></tr>`}
+        </tbody>
+      </table></div>
+    </div>`;
+
+  const statusBox = document.getElementById("vs-crm-status");
+  const langSelect = document.getElementById("vs-crm-lang");
+  const previewTextInput = document.getElementById("vs-crm-text");
+  let cachedVoices = [];
+
+  contentEl.querySelectorAll("[data-vs-also]").forEach((ch) => {
+    ch.addEventListener("click", () => ch.classList.toggle("active"));
+  });
+  contentEl.querySelectorAll("[data-vs-amb]").forEach((el) => {
+    el.addEventListener("click", () => contentEl.querySelectorAll("[data-vs-amb]").forEach((x) => x.classList.toggle("active", x === el)));
+  });
+
+  const playVoicePreview = async (prov, vid, langCode) => {
+    if (statusBox) statusBox.textContent = "Generating voice preview…";
+    const text = previewTextInput?.value || sampleTexts[langCode] || "Hello! Welcome to Voicely AI.";
+    const res = await apiFetch("/api/v2/voice-studio/preview", {
+      method: "POST",
+      body: JSON.stringify({ provider: prov, voice: vid, text, language: langCode || "te-IN" }),
+    });
+    if (res.audio_base64) {
+      const audio = document.getElementById("vs-crm-audio");
+      audio.src = `data:${res.audio_mime || "audio/mpeg"};base64,${res.audio_base64}`;
+      audio.hidden = false;
+      audio.play().catch(() => {});
+      if (statusBox) statusBox.textContent = "Playing voice preview.";
+    } else if (statusBox) {
+      statusBox.textContent = `Preview unavailable (${res.status || "no_audio"}).`;
+    }
+  };
+
+  const renderVoiceColumns = () => {
+    const q = (document.getElementById("vs-crm-search")?.value || "").toLowerCase().trim();
+    const mood = (document.getElementById("vs-crm-mood")?.value || "").toLowerCase();
+    const gender = (document.getElementById("vs-crm-gender")?.value || "").toLowerCase();
+    const lang = langSelect?.value || "te-IN";
+
+    const filtered = cachedVoices.filter((v) => {
+      if (mood && String(v.mood || "").toLowerCase() !== mood) return false;
+      if (gender && String(v.gender || "").toLowerCase() !== gender) return false;
+      if (q) {
+        const hay = `${v.name || ""} ${v.description || ""} ${v.mood || ""} ${v.code || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const premium = filtered.filter((v) => v.tier === "premium");
+    const standard = filtered.filter((v) => v.tier !== "premium");
+
+    const buildCol = (items, title, sub) => `
+      <div class="vp-col">
+        <div class="vp-col-head">
+          <div><strong>${title}</strong> <span class="muted">(${items.length})</span></div>
+          <span class="muted" style="font-size:11.5px">${sub}</span>
+        </div>
+        ${items.slice(0, 14).map((v) => {
+          const vid = v.voice_id || v.id || "kavya";
+          const prov = v.provider || "sarvam";
+          return `<div class="vp-voice-card">
+            <button type="button" class="vp-play-btn" data-vs-prev-prov="${esc(prov)}" data-vs-prev-vid="${esc(vid)}" title="Preview voice">▶</button>
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <strong>${esc(v.code || "")} ${esc(v.name || vid)}</strong>
+                ${v.gender ? `<span class="tag tag-muted">${esc(v.gender)}</span>` : ""}
+                ${v.badge ? `<span class="vp-badge">${esc(v.badge)}</span>` : ""}
+              </div>
+              <div class="muted" style="font-size:11.5px">${esc(v.description || v.language || "")}</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" data-vs-save-prov="${esc(prov)}" data-vs-save-vid="${esc(vid)}" data-vs-save-name="${esc(v.name || vid)}" data-vs-save-lang="${esc(v.language || lang)}">Save</button>
+          </div>`;
+        }).join("") || `<p class="muted" style="font-size:12.5px">No voices matched this filter.</p>`}
+      </div>`;
+
+    const exploreEl = document.getElementById("vs-crm-explore");
+    exploreEl.innerHTML = `<div class="vp-cols">${buildCol(premium, "Premium voices", "Most natural-sounding")}${buildCol(standard, "Standard voices", "Great everyday quality")}</div>`;
+
+    exploreEl.querySelectorAll("[data-vs-prev-vid]").forEach((btn) => {
+      btn.addEventListener("click", () => playVoicePreview(btn.dataset.vsPrevProv, btn.dataset.vsPrevVid, lang));
+    });
+    exploreEl.querySelectorAll("[data-vs-save-vid]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await apiFetch("/api/v2/voice-studio/library", {
+          method: "POST",
+          body: JSON.stringify({
+            name: `${btn.dataset.vsSaveName} (${btn.dataset.vsSaveLang})`,
+            provider: btn.dataset.vsSaveProv,
+            provider_voice_id: btn.dataset.vsSaveVid,
+            language: btn.dataset.vsSaveLang || lang,
+          }),
+        });
+        await renderVoiceStudio();
+      });
+    });
+  };
+
+  const loadCatalog = async () => {
+    const lang = langSelect?.value || "te-IN";
+    const out = await apiFetch(`/api/v2/voice-studio/voices?language=${encodeURIComponent(lang)}`).catch(() => ({ voices: [] }));
+    cachedVoices = out.voices || [];
+    renderVoiceColumns();
+  };
+
+  langSelect?.addEventListener("change", () => {
+    const chosen = langSelect.value;
+    if (previewTextInput && sampleTexts[chosen]) previewTextInput.value = sampleTexts[chosen];
+    loadCatalog();
+  });
+  document.getElementById("vs-crm-search")?.addEventListener("input", renderVoiceColumns);
+  document.getElementById("vs-crm-mood")?.addEventListener("change", renderVoiceColumns);
+  document.getElementById("vs-crm-gender")?.addEventListener("change", renderVoiceColumns);
+  loadCatalog();
+
+  document.getElementById("vs-consent-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await apiFetch("/api/v2/voice-studio/clone/consent", {
+      method: "POST",
+      body: JSON.stringify({ consent_text: String(fd.get("consent_text") || "") }),
+    });
+    await renderVoiceStudio();
+  });
+
+  document.getElementById("vs-clone-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (statusBox) statusBox.textContent = "Cloning your voice sample… this takes a few seconds.";
+    const fd = new FormData(e.target);
+    const token = localStorage.getItem("voicely-token") || "";
+    const resp = await fetch("/api/v2/voice-studio/clone", {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: fd,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      if (statusBox) statusBox.textContent = `Clone failed: ${data.detail || resp.statusText}`;
+      return;
+    }
+    if (statusBox) statusBox.textContent = "Voice cloned and added to your library!";
+    await renderVoiceStudio();
+  });
+
+  contentEl.querySelectorAll("[data-vs-lib-prev-vid]").forEach((btn) => {
+    btn.addEventListener("click", () => playVoicePreview(btn.dataset.vsLibPrevProv, btn.dataset.vsLibPrevVid, btn.dataset.vsLibPrevLang));
+  });
+
+  contentEl.querySelectorAll("[data-vs-assign]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const pid = btn.dataset.vsAssign;
+      const agentId = contentEl.querySelector(`[data-vs-agent="${pid}"]`)?.value || "";
+      if (!agentId) return alert("Select an AI Employee first.");
+      await apiFetch("/api/v2/voice-studio/assign", {
+        method: "POST",
+        body: JSON.stringify({ agent_id: agentId, voice_profile_id: pid }),
+      });
+      if (statusBox) statusBox.textContent = "Voice assigned to AI Employee.";
+    });
+  });
+
+  contentEl.querySelectorAll("[data-vs-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Delete this voice profile?")) return;
+      await apiFetch(`/api/v2/voice-studio/library/${encodeURIComponent(btn.dataset.vsDel)}`, { method: "DELETE" });
+      await renderVoiceStudio();
+    });
+  });
+}
+
 async function renderSettings() {
   const { phones = [] } = await apiFetch("/api/v2/campaigns/dnc");
   contentEl.innerHTML = `
@@ -1180,6 +1802,7 @@ async function render() {
   try {
     if (activeTab === "overview") await renderOverview(me, signal);
     else if (activeTab === "agents") await (selectedAgentId ? renderAgentWorkspace() : renderAgents());
+    else if (activeTab === "voice_studio") await renderVoiceStudio();
     else if (activeTab === "leads") await renderLeadsWorkspace(contentEl, render);
     else if (activeTab === "crm_ops") await renderCrmDirectoryWorkspace(contentEl, render);
     else if (activeTab === "calls") await renderConversationsWorkspace(contentEl);
@@ -1192,6 +1815,7 @@ async function render() {
     else if (activeTab === "billing") await renderBillingWorkspace(contentEl, me, { rerender: render });
     else if (activeTab === "settings") await renderSettings();
     else if (activeTab === "developers") await renderDevelopersWorkspace(contentEl, currentOrgId, render);
+    else if (activeTab === "support") await renderSupportWorkspace(contentEl, render);
   } catch (err) {
     if (activeAbort !== thisAbort || err.name === "AbortError") return;
     if (err.status === 401) {
@@ -1207,6 +1831,14 @@ async function render() {
 document.querySelectorAll("[data-tab]").forEach((btn) => {
   btn.addEventListener("click", () => selectTab(btn.dataset.tab));
 });
+document.getElementById("sidebar-add-credits-btn")?.addEventListener("click", () => selectTab("billing"));
+apiFetch("/api/v2/billing/summary").then((b) => {
+  const bal = Number(b?.wallet?.available_balance ?? b?.wallet?.balance_inr ?? b?.balance_inr ?? 0);
+  const vEl = document.getElementById("sidebar-credits-value");
+  const mEl = document.getElementById("sidebar-credits-mins");
+  if (vEl) vEl.textContent = `₹${bal.toFixed(0)}`;
+  if (mEl) mEl.textContent = `${Math.max(0, Math.floor(bal / 5))}–${Math.max(0, Math.floor(bal / 4))} min of calls`;
+}).catch(() => {});
 
 initChrome();
 selectTab(activeTab);

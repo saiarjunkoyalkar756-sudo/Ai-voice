@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 
 from backend.tenancy import require_org_context
-from db import fetch_call_logs
+from db import fetch_call_logs, get_supabase
 from tenancy import AuthContext
 
 router = APIRouter(prefix="/api/v2/calls", tags=["calls-v2"])
@@ -49,12 +49,20 @@ async def _merged_calls(ctx: AuthContext, limit: int) -> list[dict[str, Any]]:
     synced = synced_call_store.list_calls(None if ctx.is_superadmin else org_id)
     fetch_limit = limit if ctx.is_superadmin else max(limit * 4, 200)
     try:
-        rows = await fetch_call_logs(limit=fetch_limit) or []
+        rows = await fetch_call_logs(limit=fetch_limit, include_transcript=True) or []
     except Exception:
         rows = []
     if not ctx.is_superadmin:
         rows = [r for r in rows if str(r.get("org_id") or "") == org_id]
-    return (synced + rows)[:limit]
+    merged: list[dict[str, Any]] = []
+    for item in (synced + rows)[:limit]:
+        rec = dict(item)
+        cid = str(rec.get("id") or "").strip()
+        if cid and (rec.get("recording_url") or rec.get("room_id")):
+            rec["recording_stream_url"] = f"/api/calls/{cid}/recording"
+            rec["recording_download_url"] = f"/api/calls/{cid}/recording?download=1"
+        merged.append(rec)
+    return merged
 
 
 @router.get("")
@@ -64,6 +72,61 @@ async def list_org_calls(
 ):
     merged = await _merged_calls(ctx, limit)
     return {"calls": merged, "count": len(merged)}
+
+
+@router.get("/live")
+async def list_live_calls_and_transcripts(
+    room_id: str | None = Query(default=None),
+    ctx: AuthContext = Depends(require_org_context),
+):
+    """Return active calls and real-time turn-by-turn transcripts scoped to the customer's org."""
+    org_id = str(ctx.org_id or "")
+    sb = await get_supabase()
+    if not sb:
+        return {"active_calls": [], "transcripts": {}}
+
+    active_rows: list[dict[str, Any]] = []
+    try:
+        q = sb.table("active_calls").select("*").eq("status", "active").order("last_updated", desc=True).limit(20)
+        if not ctx.is_superadmin and org_id:
+            q = q.eq("org_id", org_id)
+        active_rows = (q.execute().data or [])
+    except Exception:
+        active_rows = []
+
+    room_ids = [str(r.get("room_id") or "") for r in active_rows if r.get("room_id")]
+    if room_id and room_id not in room_ids:
+        # Allow polling a specific room only if owned by org or superadmin
+        if ctx.is_superadmin:
+            room_ids.append(room_id)
+        elif org_id:
+            try:
+                chk = sb.table("active_calls").select("room_id").eq("room_id", room_id).eq("org_id", org_id).limit(1).execute()
+                if chk.data:
+                    room_ids.append(room_id)
+            except Exception:
+                pass
+
+    turns_by_room: dict[str, list[dict[str, Any]]] = {}
+    if room_ids:
+        try:
+            tq = (
+                sb.table("call_transcripts")
+                .select("call_room_id, phone, role, content, created_at, org_id")
+                .in_("call_room_id", room_ids)
+                .order("created_at", desc=False)
+                .limit(500)
+            )
+            if not ctx.is_superadmin and org_id:
+                tq = tq.eq("org_id", org_id)
+            for row in (tq.execute().data or []):
+                rid = str(row.get("call_room_id") or "")
+                if rid:
+                    turns_by_room.setdefault(rid, []).append(row)
+        except Exception:
+            turns_by_room = {}
+
+    return {"active_calls": active_rows, "transcripts": turns_by_room}
 
 
 @router.get("/export.csv")

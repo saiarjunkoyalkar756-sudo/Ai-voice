@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -103,7 +104,26 @@ async def execute_post_call_actions(
                 logger.warning("[POST-CALL] Webhook failed: %s", exc)
 
     if method in ("email", "both") and action.email_recipients:
-        logger.info(
-            "[POST-CALL] Email delivery queued for %s (SMTP integration pending)",
-            ", ".join(action.email_recipients),
-        )
+        try:
+            from email_service import is_email_configured, send_email
+
+            if not is_email_configured():
+                logger.warning(
+                    "[POST-CALL] Email skipped (SMTP not configured): %s",
+                    ", ".join(action.email_recipients),
+                )
+            else:
+                subject = "Voicely post-call report"
+                caller = payload.get("caller_name") or payload.get("phone") or "call"
+                subject = f"Voicely post-call report — {caller}"
+                body_text = json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+                for recipient in action.email_recipients:
+                    addressed = str(recipient).strip()
+                    if not addressed:
+                        continue
+                    if send_email(addressed, subject, body_text):
+                        logger.info("[POST-CALL] Email delivered to %s", addressed)
+                    else:
+                        logger.warning("[POST-CALL] Email delivery failed for %s", addressed)
+        except Exception as exc:
+            logger.warning("[POST-CALL] Email action failed: %s", exc)

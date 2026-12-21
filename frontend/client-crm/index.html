@@ -15,9 +15,11 @@
   <link rel="stylesheet" href="/static/apple-grade.css?v=20260702" />
   <style id="auth-gate-style">#app-shell{visibility:hidden !important}</style>
   <style>
-    .vui-page .card:not(.metric-strip){padding:20px 22px;margin-bottom:20px}
+    :root{--outpero-accent:#5B4BFF;--outpero-accent-soft:#F5F3FF;--outpero-border:#E2E8F0;--outpero-canvas:#F8FAFC}
+    body.vui.vui-v2{background:var(--outpero-canvas)}
+    .vui-page .card:not(.metric-strip){padding:20px 22px;margin-bottom:18px;border:1px solid var(--outpero-border);border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.03)}
     .crm-loading{min-height:180px;display:flex;flex-direction:column;justify-content:center;gap:8px}
-    .crm-loading-bar{height:4px;width:100%;max-width:280px;border-radius:99px;background:linear-gradient(90deg,transparent,#7c3aed,transparent);background-size:200% 100%;animation:crm-loading 1.1s linear infinite}
+    .crm-loading-bar{height:4px;width:100%;max-width:280px;border-radius:99px;background:linear-gradient(90deg,transparent,#5B4BFF,transparent);background-size:200% 100%;animation:crm-loading 1.1s linear infinite}
     @keyframes crm-loading{from{background-position:200% 0}to{background-position:-200% 0}}
     .vk-breadcrumbs{font-size:11.5px;color:var(--muted);margin-bottom:2px}
     .vk-cmd-overlay[hidden],.vk-notif-pop[hidden]{display:none !important}
@@ -25,10 +27,35 @@
     .vk-cmd-box{background:var(--card-bg,#fff);color:var(--text,#111827);border-radius:14px;width:min(560px,92vw);box-shadow:0 24px 60px rgba(0,0,0,.25);padding:14px;border:1px solid var(--border,#e5e7eb)}
     .vk-cmd-list{max-height:320px;overflow-y:auto;margin-top:10px;display:flex;flex-direction:column;gap:4px}
     .vk-cmd-item{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;border:none;background:transparent;color:inherit;cursor:pointer;text-align:left;width:100%}
-    .vk-cmd-item:hover,.vk-cmd-item:focus{background:rgba(124,58,237,.1);outline:none}
+    .vk-cmd-item:hover,.vk-cmd-item:focus{background:rgba(91,75,255,.1);outline:none}
     .vk-notif-wrap{position:relative}
     .vk-notif-pop{position:absolute;right:0;top:110%;width:min(340px,90vw);background:var(--card-bg,#fff);border:1px solid var(--border,#e5e7eb);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.18);padding:12px;z-index:120}
-    .nav-btn:focus-visible,.btn:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #7c3aed;outline-offset:2px}
+    .nav-btn:focus-visible,.btn:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #5B4BFF;outline-offset:2px}
+    .sidebar{height:100vh !important;overflow-y:auto !important;overflow-x:hidden !important}
+    .sidebar-inner{display:flex !important;flex-direction:column !important;height:auto !important;min-height:100% !important;overflow:visible !important}
+    .section-nav{flex:none !important;overflow:visible !important;max-height:none !important;padding-bottom:8px}
+    .sidebar-credits-card{margin:10px 12px 6px;padding:12px;border-radius:12px;border:1px solid var(--outpero-border);background:var(--card-bg,#fff);flex-shrink:0}
+    .sidebar-footer.vk-sidebar-footer{margin-top:8px;padding:10px 14px 14px;border-top:1px solid var(--outpero-border);flex-shrink:0}
+    .sidebar-footer-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap}
+    .sidebar-status-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+    .sidebar-credits-card .sc-label{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+    .sidebar-credits-card .sc-val{font-size:22px;font-weight:700;line-height:1.2;margin:2px 0}
+    .sidebar-credits-card .sc-sub{font-size:11.5px;color:var(--muted);margin-bottom:8px}
+    .vp-grid{display:grid;grid-template-columns:300px 1fr;gap:16px;align-items:start}
+    .vp-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}
+    .vp-col{border:1px solid var(--outpero-border);border-radius:12px;padding:12px;background:var(--card-bg,#fff)}
+    .vp-col-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--outpero-border)}
+    .vp-voice-card{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--outpero-border);border-radius:10px;margin-bottom:8px;cursor:pointer;transition:border-color .15s,background .15s}
+    .vp-voice-card:hover{border-color:#C4B5FD;background:#FAF5FF}
+    .vp-voice-card.selected{border-color:var(--outpero-accent);background:var(--outpero-accent-soft)}
+    .vp-play-btn{width:34px;height:34px;border-radius:999px;border:1px solid var(--outpero-border);background:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;font-size:13px}
+    .vp-play-btn:hover{border-color:var(--outpero-accent);color:var(--outpero-accent)}
+    .vp-chip{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;border:1px solid var(--outpero-border);background:#fff;font-size:12px;cursor:pointer}
+    .vp-chip.active{border-color:var(--outpero-accent);background:var(--outpero-accent-soft);color:var(--outpero-accent);font-weight:600}
+    .vp-badge{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:#EDE9FE;color:#5B21B6;text-transform:uppercase;letter-spacing:.03em}
+    .vp-ambient-item{display:flex;justify-content:space-between;align-items:center;padding:9px 11px;border:1px solid var(--outpero-border);border-radius:10px;margin-bottom:7px;cursor:pointer;font-size:13px}
+    .vp-ambient-item.active{border-color:var(--outpero-accent);background:var(--outpero-accent-soft)}
+    @media (max-width:1024px){.vp-grid,.vp-cols{grid-template-columns:1fr}}
     @media (max-width:960px){
       #sidebar-toggle{display:inline-flex !important;flex-shrink:0}
       .app-shell.sidebar-open .sidebar,.sidebar.open{transform:translateX(0) !important}
@@ -74,45 +101,58 @@
         </div>
 
         <nav class="section-nav" id="nav" aria-label="Primary">
-          <div class="sidebar-group-label">Core</div>
-          <button type="button" class="nav-item nav-btn active btn-voicely btn-voicely--soft" data-tab="overview" data-title="Overview" data-subtitle="Workspace calls, minutes, leads, and qualification trends in one place">
+          <button type="button" class="nav-item nav-btn active btn-voicely btn-voicely--soft" data-tab="overview" data-title="Home" data-subtitle="Workspace calls, minutes, leads, and qualification trends in one place">
             <span class="nav-icon" data-lucide="house" aria-hidden="true"></span>
-            <span class="nav-label">Overview</span>
+            <span class="nav-label">Home</span>
           </button>
-          <button type="button" class="nav-item nav-btn" data-tab="agents" data-title="AI Employees" data-subtitle="Create, test, version, and publish multilingual AI voice agents">
+
+          <div class="sidebar-group-label">AI Employees</div>
+          <button type="button" class="nav-item nav-btn" data-tab="agents" data-title="All Employees" data-subtitle="Create, test, version, and publish multilingual AI voice employees">
             <span class="nav-icon" data-lucide="bot" aria-hidden="true"></span>
-            <span class="nav-label">AI Employees</span>
+            <span class="nav-label">All employees</span>
           </button>
-          <button type="button" class="nav-item nav-btn" data-tab="leads" data-title="Leads" data-subtitle="Import CSV lists, enforce consent/DNC, and manage your sales pipeline">
+          <button type="button" class="nav-item nav-btn" data-tab="voice_studio" data-title="Voice Studio &amp; Cloning" data-subtitle="Choose Telugu, Hindi, English voices or clone your own voice with consent">
+            <span class="nav-icon" data-lucide="mic" aria-hidden="true"></span>
+            <span class="nav-label">Voice Studio &amp; Cloning</span>
+          </button>
+
+          <div class="sidebar-group-label">Results</div>
+          <button type="button" class="nav-item nav-btn" data-tab="leads" data-title="Leads &amp; Results" data-subtitle="Import CSV lists, enforce consent/DNC, and manage your sales pipeline">
             <span class="nav-icon" data-lucide="users" aria-hidden="true"></span>
             <span class="nav-label">Leads</span>
-          </button>
-          <button type="button" class="nav-item nav-btn" data-tab="crm_ops" data-title="Contacts &amp; Tasks" data-subtitle="Manage contacts, companies, scheduled follow-ups, tasks, and notes">
-            <span class="nav-icon" data-lucide="briefcase" aria-hidden="true"></span>
-            <span class="nav-label">Contacts &amp; Tasks</span>
           </button>
           <button type="button" class="nav-item nav-btn" data-tab="calls" data-title="Conversations" data-subtitle="Searchable call logs, signed recordings, transcripts, and AI outcomes">
             <span class="nav-icon" data-lucide="phone" aria-hidden="true"></span>
             <span class="nav-label">Conversations</span>
           </button>
+          <button type="button" class="nav-item nav-btn" data-tab="analytics" data-title="Performance" data-subtitle="Server-aggregated answer rates, conversion funnel, and credit efficiency">
+            <span class="nav-icon" data-lucide="chart-column" aria-hidden="true"></span>
+            <span class="nav-label">Performance</span>
+          </button>
+          <button type="button" class="nav-item nav-btn" data-tab="crm_ops" data-title="Contacts &amp; Tasks" data-subtitle="Manage contacts, companies, scheduled follow-ups, tasks, and notes">
+            <span class="nav-icon" data-lucide="briefcase" aria-hidden="true"></span>
+            <span class="nav-label">Contacts &amp; Tasks</span>
+          </button>
+
+          <div class="sidebar-group-label">Calling</div>
           <button type="button" class="nav-item nav-btn" data-tab="campaigns" data-title="Campaigns" data-subtitle="Schedule, validate, run, and monitor automated outbound campaigns">
             <span class="nav-icon" data-lucide="megaphone" aria-hidden="true"></span>
             <span class="nav-label">Campaigns</span>
           </button>
-          <button type="button" class="nav-item nav-btn" data-tab="numbers" data-title="Phone Numbers" data-subtitle="Import Sarvam DIDs, check health, and assign numbers to agents">
-            <span class="nav-icon" data-lucide="hash" aria-hidden="true"></span>
-            <span class="nav-label">Phone Numbers</span>
-          </button>
-          <button type="button" class="nav-item nav-btn" data-tab="knowledge" data-title="Knowledge" data-subtitle="Train agents with documents and SSRF-safe URLs with source citations">
+          <button type="button" class="nav-item nav-btn" data-tab="knowledge" data-title="Training &amp; Knowledge" data-subtitle="Train employees with documents and SSRF-safe URLs with source citations">
             <span class="nav-icon" data-lucide="book-open" aria-hidden="true"></span>
             <span class="nav-label">Knowledge</span>
           </button>
-          <button type="button" class="nav-item nav-btn" data-tab="analytics" data-title="Analytics" data-subtitle="Server-aggregated answer rates, conversion funnel, and credit efficiency">
-            <span class="nav-icon" data-lucide="chart-column" aria-hidden="true"></span>
-            <span class="nav-label">Analytics</span>
-          </button>
 
-          <div class="sidebar-group-label">Platform &amp; Billing</div>
+          <div class="sidebar-group-label">Workspace</div>
+          <button type="button" class="nav-item nav-btn" data-tab="numbers" data-title="Numbers &amp; Channels" data-subtitle="Buy ₹549/mo numbers, check health, and assign numbers to employees">
+            <span class="nav-icon" data-lucide="hash" aria-hidden="true"></span>
+            <span class="nav-label">Numbers &amp; channels</span>
+          </button>
+          <button type="button" class="nav-item nav-btn" data-tab="billing" data-title="Credits &amp; Billing" data-subtitle="Wallet ledger, included minutes, overages, and subscription checkout">
+            <span class="nav-icon" data-lucide="credit-card" aria-hidden="true"></span>
+            <span class="nav-label">Credits &amp; billing</span>
+          </button>
           <button type="button" class="nav-item nav-btn" data-tab="integrations" data-title="Integrations" data-subtitle="Encrypted provider credentials, health tests, and CRM connectors">
             <span class="nav-icon" data-lucide="plug" aria-hidden="true"></span>
             <span class="nav-label">Integrations</span>
@@ -120,10 +160,6 @@
           <button type="button" class="nav-item nav-btn" data-tab="team" data-title="Team" data-subtitle="Invite workspace members and manage owner, admin, member, viewer roles">
             <span class="nav-icon" data-lucide="user-plus" aria-hidden="true"></span>
             <span class="nav-label">Team</span>
-          </button>
-          <button type="button" class="nav-item nav-btn" data-tab="billing" data-title="Credits and Billing" data-subtitle="Wallet ledger, included minutes, overages, and subscription checkout">
-            <span class="nav-icon" data-lucide="credit-card" aria-hidden="true"></span>
-            <span class="nav-label">Credits and Billing</span>
           </button>
           <button type="button" class="nav-item nav-btn" data-tab="settings" data-title="Settings" data-subtitle="Compliance DNC lists, workspace safety policies, and onboarding wizard">
             <span class="nav-icon" data-lucide="settings" aria-hidden="true"></span>
@@ -133,7 +169,18 @@
             <span class="nav-icon" data-lucide="webhook" aria-hidden="true"></span>
             <span class="nav-label">Developers</span>
           </button>
+          <button type="button" class="nav-item nav-btn" data-tab="support" data-title="Support &amp; Help" data-subtitle="Raise support tickets and track issue resolution with the Voicely team">
+            <span class="nav-icon" data-lucide="life-buoy" aria-hidden="true"></span>
+            <span class="nav-label">Support</span>
+          </button>
         </nav>
+
+        <div class="sidebar-credits-card" id="sidebar-credits-card">
+          <div class="sc-label">Credits</div>
+          <div class="sc-val" id="sidebar-credits-value">₹—</div>
+          <div class="sc-sub" id="sidebar-credits-mins">Loading balance…</div>
+          <button type="button" class="btn btn-secondary btn-sm" id="sidebar-add-credits-btn" style="width:100%">+ Add credits</button>
+        </div>
 
         <div class="sidebar-footer vk-sidebar-footer">
           <div class="sidebar-footer-actions">
@@ -218,6 +265,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js" defer></script>
   <script src="/static/vendor/lucide/lucide.min.js"></script>
-  <script type="module" src="/static/client-crm/client-crm.js?v=20261218e"></script>
+  <script type="module" src="/static/client-crm/client-crm.js?v=20261221c"></script>
 </body>
 </html>

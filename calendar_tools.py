@@ -307,10 +307,14 @@ async def _create_booking_gcal(
 
         event = {
             "summary": f"Appointment — {caller_name}",
-            "description": f"Phone: {caller_phone}\nNotes: {notes}\nBooked via VK Realty AI Voice Agent",
+            "description": f"Phone: {caller_phone}\nNotes: {notes}\nBooked via Voicely AI Voice Agent",
             "start": {"dateTime": dt_start.isoformat(), "timeZone": "Asia/Kolkata"},
             "end": {"dateTime": dt_end.isoformat(), "timeZone": "Asia/Kolkata"},
             "attendees": [{"displayName": caller_name, "comment": caller_phone}],
+            "reminders": {
+                "useDefault": False,
+                "overrides": [{"method": "email", "minutes": 60}, {"method": "popup", "minutes": 15}],
+            },
         }
 
         created = service.events().insert(calendarId=calendar_id, body=event).execute()
@@ -322,8 +326,35 @@ async def _create_booking_gcal(
         return {"success": False, "booking_id": None, "message": str(e)}
 
 
-def cancel_booking(booking_id: str, reason: str = "Cancelled by caller") -> dict:
-    """Cancel a locally stored appointment."""
+def get_org_gcal_service(org_id: str):
+    """Build per-org Google Calendar service from encrypted integration credentials (with token refresh)."""
+    try:
+        from backend.integrations import integration_store
+        from google.auth.transport.requests import Request as GoogleAuthRequest
+        from google.oauth2.credentials import Credentials
+        from googleapiclient.discovery import build
+
+        rec = integration_store.get_decrypted(org_id, "google_calendar")
+        if not rec or not rec.get("refresh_token"):
+            return None, ""
+        creds = Credentials(
+            token=rec.get("access_token") or None,
+            refresh_token=rec.get("refresh_token"),
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=rec.get("client_id") or os.environ.get("GOOGLE_CLIENT_ID", ""),
+            client_secret=rec.get("client_secret") or os.environ.get("GOOGLE_CLIENT_SECRET", ""),
+            scopes=["https://www.googleapis.com/auth/calendar"],
+        )
+        if not creds.valid and creds.refresh_token:
+            creds.refresh(GoogleAuthRequest())
+        return build("calendar", "v3", credentials=creds), str(rec.get("calendar_id") or "primary")
+    except Exception as exc:
+        logger.debug("get_org_gcal_service unavailable for %s: %s", org_id, exc)
+        return None, ""
+
+
+def update_booking(booking_id: str, *, scheduled_at: str = "", notes: str = "", org_id: str = "") -> dict:
+    """Update a local appointment and optionally sync to org Google Calendar."""
     import db
 
     try:
@@ -331,6 +362,41 @@ def cancel_booking(booking_id: str, reason: str = "Cancelled by caller") -> dict
         updated = False
         for record in records:
             if str(record.get("id")) == str(booking_id):
+                if org_id and str(record.get("org_id") or "") not in ("", org_id):
+                    return {"success": False, "message": "Booking belongs to another organization"}
+                if scheduled_at:
+                    record["scheduled_at"] = scheduled_at
+                if notes:
+                    record["notes"] = notes
+                updated = True
+                break
+        if updated:
+            db._save_local_appointments(records)
+            return {"success": True, "message": "Booking updated"}
+        return {"success": False, "message": f"Booking {booking_id} not found"}
+    except Exception as e:
+        logger.error(f"[BOOKING] update_booking error: {e}")
+        return {"success": False, "message": str(e)}
+
+
+def cancel_booking(booking_id: str, reason: str = "Cancelled by caller", org_id: str = "") -> dict:
+    """Cancel a locally stored appointment and delete from Google Calendar if linked."""
+    import db
+
+    try:
+        if org_id:
+            svc, cal_id = get_org_gcal_service(org_id)
+            if svc and cal_id:
+                try:
+                    svc.events().delete(calendarId=cal_id, eventId=booking_id).execute()
+                except Exception:
+                    pass
+        records = db._load_local_appointments()
+        updated = False
+        for record in records:
+            if str(record.get("id")) == str(booking_id):
+                if org_id and str(record.get("org_id") or "") not in ("", org_id):
+                    return {"success": False, "message": "Booking belongs to another organization"}
                 record["status"] = "cancelled"
                 record["cancel_reason"] = reason
                 updated = True

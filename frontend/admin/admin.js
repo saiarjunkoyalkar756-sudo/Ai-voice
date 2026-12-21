@@ -7,7 +7,7 @@ import {
   renderSystemSettingsTab,
   renderUsersEnhancedTab,
   renderVoiceAITab,
-} from "/static/admin/admin-ops.js?v=20261218b";
+} from "/static/admin/admin-ops.js?v=20261221";
 
 const statusEl = document.getElementById("admin-status");
 const rolePill = document.getElementById("admin-role-pill");
@@ -151,29 +151,6 @@ async function renderOrgs() {
       }
     });
   });
-}
-
-async function renderUsers() {
-  const { users = [] } = await apiFetch("/api/admin/users");
-  contentEl.innerHTML = `
-    <div class="card">
-      <div class="card-header-row" style="margin-bottom:12px"><h3>Platform Users (${users.length})</h3></div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead><tr><th>Email</th><th>Display Name</th><th>Role</th><th>Org ID</th></tr></thead>
-          <tbody>
-            ${users.map((u) => `
-              <tr>
-                <td><strong>${esc(u.email)}</strong></td>
-                <td>${esc(u.display_name || "—")}</td>
-                <td><span class="tag tag-info">${esc(u.role || "member")}</span></td>
-                <td class="muted"><code>${esc(u.org_id || "—")}</code></td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table>
-      </div>
-    </div>`;
 }
 
 async function renderNumbers() {

@@ -8,7 +8,7 @@ import threading
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -265,9 +265,16 @@ async def ingest_instant_lead(
 async def ingest_instant_lead_webhook(
     org_id: str,
     body: IngestLeadBody,
+    request: Request,
     x_voicely_api_key: str | None = Header(default=None, alias="X-Voicely-API-Key"),
 ):
-    if not x_voicely_api_key or not api_key_store.verify_key(org_id, x_voicely_api_key):
+    client_ip = (request.headers.get("X-Real-IP") or (request.client.host if request.client else "")).strip() or None
+    if not x_voicely_api_key or not api_key_store.verify_key(
+        org_id,
+        x_voicely_api_key,
+        required_scope="leads:write",
+        client_ip=client_ip,
+    ):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Voicely-API-Key")
     lead = lead_store.create_lead(
         org_id=org_id,

@@ -490,7 +490,7 @@ async def api_platform_fix(client_id: str, request: Request, ctx: AuthContext = 
 # ═════════════════════════════════════════════════════════════════════════════
 
 @router.get("/admin/compiler", response_class=HTMLResponse, include_in_schema=False)
-async def platform_page():
+async def platform_page(_ctx: AuthContext = Depends(require_superadmin)):
     return HTMLResponse(content=_PLATFORM_HTML)
 
 

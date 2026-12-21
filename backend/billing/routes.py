@@ -66,12 +66,15 @@ def _enforce_csrf_for_cookie_auth(request: Request) -> None:
     auth_hdr = (request.headers.get("authorization") or "").strip()
     if auth_hdr.lower().startswith("bearer "):
         return
-    cookie_tok = (request.cookies.get("voicely_auth") or "").strip()
+    cookie_tok = (
+        (request.cookies.get("voicely_auth") or "").strip()
+        or (request.cookies.get("voicely_admin_auth") or "").strip()
+    )
     if not cookie_tok:
         return
     origin = (request.headers.get("origin") or request.headers.get("referer") or "").strip()
     if not origin:
-        return
+        raise HTTPException(status_code=403, detail="CSRF Origin or Referer header required")
     req_host = (request.headers.get("host") or "").split(":")[0].lower()
     orig_host = (urlparse(origin).hostname or "").lower()
     allowed = {
@@ -81,8 +84,36 @@ def _enforce_csrf_for_cookie_auth(request: Request) -> None:
     }
     if req_host:
         allowed.add(req_host)
-    if orig_host and orig_host not in allowed:
+    if not orig_host or orig_host not in allowed:
         raise HTTPException(status_code=403, detail="Cross-origin cookie mutation blocked (CSRF)")
+
+
+def _validate_checkout_redirect_url(raw_url: str, field_name: str, request: Request) -> str:
+    url = (raw_url or "").strip()
+    if not url:
+        return ""
+    if url.startswith("/") and not url.startswith("//"):
+        return url
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    req_host = (request.headers.get("host") or "").split(":")[0].lower()
+    allowed_hosts = {
+        "voicelyai.in",
+        "app.voicelyai.in",
+        "crm.voicelyai.in",
+        "billing.voicelyai.in",
+        "localhost",
+        "127.0.0.1",
+    }
+    for item in os.environ.get("ALLOWED_ORIGINS", "").split(","):
+        h = (urlparse(item.strip()).hostname or "").lower()
+        if h:
+            allowed_hosts.add(h)
+    if req_host:
+        allowed_hosts.add(req_host)
+    if parsed.scheme not in {"http", "https"} or host not in allowed_hosts:
+        raise HTTPException(status_code=400, detail=f"Invalid {field_name} redirect URL")
+    return url
 
 
 def _actor(ctx: AuthContext) -> dict[str, str]:
@@ -240,6 +271,8 @@ async def create_checkout(
     _enforce_csrf_for_cookie_auth(request)
     org_id = str(ctx.org_id or "")
     _limiter.check(f"checkout:{org_id}", limit=20, window_seconds=60)
+    success_url = _validate_checkout_redirect_url(body.success_url, "success_url", request)
+    cancel_url = _validate_checkout_redirect_url(body.cancel_url, "cancel_url", request)
     try:
         return billing_store.create_checkout(
             org_id,
@@ -248,8 +281,8 @@ async def create_checkout(
             topup_amount=body.topup_amount,
             currency=body.currency,
             provider_name=body.provider,
-            success_url=body.success_url,
-            cancel_url=body.cancel_url,
+            success_url=success_url,
+            cancel_url=cancel_url,
             idempotency_key=idempotency_key or body.idempotency_key,
             actor=_actor(ctx),
         )
@@ -406,7 +439,8 @@ async def billing_portal_session(
     try:
         return gw.create_billing_portal_session(cus["provider_customer_id"], return_url=str(request.base_url).rstrip("/") + "/crm")
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("Billing portal session error: %s", exc)
+        raise HTTPException(status_code=502, detail="Unable to open billing portal") from exc
 
 
 @router.post("/refund")
@@ -805,3 +839,11 @@ async def admin_billing_revenue(_ctx: AuthContext = Depends(require_superadmin))
         "recent_transactions": sorted(txns, key=lambda x: str(x.get("created_at") or ""), reverse=True)[:25],
         "recent_invoices": sorted(invoices, key=lambda x: str(x.get("created_at") or ""), reverse=True)[:25],
     }
+
+
+@admin_router.post("/operations/number-renewals/run")
+async def run_number_renewals(_ctx: AuthContext = Depends(require_superadmin)) -> dict[str, Any]:
+    """Run the monthly phone-number rental renewal job (superadmin only)."""
+    from workers.billing_worker import run_monthly_number_renewals
+
+    return {"summary": run_monthly_number_renewals()}

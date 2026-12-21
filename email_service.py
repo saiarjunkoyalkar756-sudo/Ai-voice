@@ -6,11 +6,34 @@ import os
 import smtplib
 import ssl
 import logging
+import httpx
+from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formatdate, make_msgid
 
 logger = logging.getLogger("email_service")
+_EMAIL_LOGS: list[dict] = []
+
+
+def _record_email_log(provider: str, to_email: str, subject: str, status: str, message_id: str = "", error: str = "") -> None:
+    _EMAIL_LOGS.append(
+        {
+            "provider": provider,
+            "to": to_email,
+            "subject": subject[:120],
+            "status": status,
+            "message_id": message_id,
+            "error": error[:200],
+            "ts": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+    if len(_EMAIL_LOGS) > 500:
+        del _EMAIL_LOGS[:-500]
+
+
+def get_email_logs(limit: int = 50) -> list[dict]:
+    return list(reversed(_EMAIL_LOGS[-limit:]))
 
 # SMTP Configuration defaults (reads from environment variables)
 DEFAULT_SMTP_HOST = os.environ.get("SMTP_HOST", "mail.api-maruthi.pikachuhosting.online")
@@ -32,9 +55,42 @@ def get_smtp_config() -> dict:
 
 
 def send_email(to_email: str, subject: str, text_content: str, html_content: str | None = None) -> bool:
-    """Send an email using SMTP SSL (port 465) or STARTTLS (port 587)."""
+    """Send an email using Resend (if EMAIL_PROVIDER=resend) or SMTP SSL/STARTTLS with Resend fallback."""
     cfg = get_smtp_config()
     to_email = to_email.strip().lower()
+    resend_key = os.environ.get("RESEND_API_KEY", "").strip()
+    resend_from = os.environ.get("RESEND_FROM_EMAIL", "").strip()
+    email_provider = os.environ.get("EMAIL_PROVIDER", "smtp").strip().lower()
+
+    def _send_via_resend() -> bool:
+        if not resend_key:
+            return False
+        import httpx
+        from_addr = resend_from or f"{cfg['from_name']} <onboarding@resend.dev>"
+        payload = {"from": from_addr, "to": [to_email], "subject": subject, "text": text_content}
+        if html_content:
+            payload["html"] = html_content
+        try:
+            r = httpx.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {resend_key}"},
+                json=payload,
+                timeout=10.0,
+            )
+            if 200 <= r.status_code < 300:
+                msg_id = str((r.json() or {}).get("id") or "") if r.content else ""
+                _record_email_log("resend", to_email, subject, "sent", message_id=msg_id)
+                logger.info("Sent email via Resend to %s (id=%s)", to_email, msg_id)
+                return True
+            _record_email_log("resend", to_email, subject, "failed", error=f"HTTP {r.status_code}: {r.text[:160]}")
+            logger.warning("Resend send failed (%s): %s", r.status_code, r.text[:200])
+        except Exception as exc:
+            _record_email_log("resend", to_email, subject, "error", error=str(exc))
+            logger.warning("Resend send error: %s", exc)
+        return False
+
+    if email_provider == "resend" and _send_via_resend():
+        return True
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
@@ -60,17 +116,55 @@ def send_email(to_email: str, subject: str, text_content: str, html_content: str
                 server.login(cfg["user"], cfg["password"])
                 server.sendmail(cfg["from_email"], [to_email], msg.as_string())
 
+        _record_email_log("smtp", to_email, subject, "sent")
         logger.info("Successfully sent email to %s with subject: %s", to_email, subject)
         return True
     except Exception as exc:
+        _record_email_log("smtp", to_email, subject, "failed", error=str(exc))
         logger.error("Failed to send email to %s: %s", to_email, exc, exc_info=True)
+        if resend_key and _send_via_resend():
+            return True
         return False
 
 
 def is_email_configured() -> bool:
-    """Return True when SMTP credentials are configured for transactional email delivery."""
+    """Return True when Resend API key or SMTP credentials are configured."""
+    if os.environ.get("RESEND_API_KEY", "").strip():
+        return True
     cfg = get_smtp_config()
     return bool(cfg.get("host") and cfg.get("user") and cfg.get("password"))
+
+
+def send_welcome_email(to_email: str, display_name: str = "") -> bool:
+    name = display_name.strip() or "there"
+    subject = "Welcome to Voicely AI"
+    text = f"Hi {name},\n\nWelcome to Voicely AI! Your workspace is ready at https://app.voicelyai.in.\n"
+    return send_email(to_email, subject, text)
+
+
+def send_billing_notification_email(to_email: str, event_title: str, amount_str: str, details: str = "") -> bool:
+    subject = f"Voicely Billing Notice: {event_title}"
+    text = f"{event_title}\nAmount: {amount_str}\n{details}\n\nManage billing at https://app.voicelyai.in\n"
+    return send_email(to_email, subject, text)
+
+
+def send_appointment_reminder_email(to_email: str, caller_name: str, scheduled_at: str) -> bool:
+    subject = f"Appointment Reminder — {scheduled_at}"
+    text = f"Hi {caller_name or 'Customer'},\n\nThis is a reminder for your appointment scheduled at {scheduled_at}.\n"
+    return send_email(to_email, subject, text)
+
+
+def send_usage_limit_email(to_email: str, org_name: str, detail: str) -> bool:
+    subject = f"Voicely Usage Alert — {org_name}"
+    text = f"Workspace: {org_name}\nAlert: {detail}\n\nReview usage at https://app.voicelyai.in\n"
+    return send_email(to_email, subject, text)
+
+
+def send_admin_notification_email(subject: str, detail: str) -> bool:
+    admin_to = os.environ.get("NOTIFY_EMAIL", "").strip()
+    if not admin_to:
+        return False
+    return send_email(admin_to, f"[Voicely Admin] {subject}", detail)
 
 
 def send_verification_email(to_email: str, verify_url: str) -> bool:

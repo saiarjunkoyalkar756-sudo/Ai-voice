@@ -166,11 +166,135 @@ class SarvamSamvaadProvider(TelephonyProvider):
             }
 
 
+class ExotelProvider(TelephonyProvider):
+    provider_name = "exotel"
+
+    def _creds(self) -> tuple[str, str, str, str, str]:
+        return (
+            os.environ.get("EXOTEL_API_KEY", "").strip(),
+            os.environ.get("EXOTEL_API_TOKEN", "").strip(),
+            os.environ.get("EXOTEL_ACCOUNT_SID", "").strip(),
+            (os.environ.get("EXOTEL_SUBDOMAIN", "api.in.exotel.com").strip() or "api.in.exotel.com"),
+            os.environ.get("EXOTEL_CALLER_ID", "").strip(),
+        )
+
+    def missing_fields(self) -> list[str]:
+        api_key, api_token, sid, _, caller_id = self._creds()
+        missing = []
+        if not api_key:
+            missing.append("EXOTEL_API_KEY")
+        if not api_token:
+            missing.append("EXOTEL_API_TOKEN")
+        if not sid:
+            missing.append("EXOTEL_ACCOUNT_SID")
+        if not caller_id:
+            missing.append("EXOTEL_CALLER_ID")
+        return missing
+
+    def is_configured(self) -> bool:
+        api_key, api_token, sid, _, _ = self._creds()
+        return bool(api_key and api_token and sid)
+
+    def health_check(self) -> dict[str, Any]:
+        api_key, api_token, sid, sub, caller_id = self._creds()
+        missing = self.missing_fields()
+        if not (api_key and api_token and sid):
+            return {
+                "provider": self.provider_name,
+                "configured": False,
+                "healthy": False,
+                "missing": missing,
+                "detail": f"Missing required Exotel configuration: {', '.join(missing)}",
+            }
+        import httpx
+        url = f"https://{sub}/v1/Accounts/{sid}.json"
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.get(url, auth=(api_key, api_token))
+            return {
+                "provider": self.provider_name,
+                "configured": True,
+                "healthy": 200 <= resp.status_code < 300,
+                "http_status": resp.status_code,
+                "missing": missing,
+                "caller_id_configured": bool(caller_id),
+            }
+        except Exception as exc:
+            return {
+                "provider": self.provider_name,
+                "configured": True,
+                "healthy": False,
+                "missing": missing,
+                "detail": str(exc)[:200],
+            }
+
+    def provision_number(self, country: str = "IN", area_code: str = "") -> dict[str, Any]:
+        return {
+            "provider": self.provider_name,
+            "configured": self.is_configured(),
+            "e164_number": None,
+            "limitation": "Purchase ExoPhones in your Exotel Dashboard and register them in Voicely.",
+        }
+
+    def release_number(self, provider_sid: str) -> bool:
+        return False
+
+    def trigger_outbound_call(
+        self,
+        to_number: str,
+        *,
+        from_number: str = "",
+        caller_id: str = "",
+        status_callback: str = "",
+        record: bool = True,
+        custom_field: str = "",
+    ) -> dict[str, Any]:
+        api_key, api_token, sid, sub, default_caller_id = self._creds()
+        resolved_caller_id = (caller_id or default_caller_id).strip()
+        if not (api_key and api_token and sid and resolved_caller_id):
+            return {
+                "triggered": False,
+                "provider": self.provider_name,
+                "limitation": "EXOTEL_API_KEY, EXOTEL_API_TOKEN, EXOTEL_ACCOUNT_SID, and EXOTEL_CALLER_ID are required.",
+            }
+        import httpx
+        url = f"https://{sub}/v1/Accounts/{sid}/Calls/connect.json"
+        form: dict[str, Any] = {
+            "From": (from_number or to_number).strip(),
+            "To": to_number.strip(),
+            "CallerId": resolved_caller_id,
+            "Record": "true" if record else "false",
+        }
+        if status_callback:
+            form["StatusCallback"] = status_callback
+        if custom_field:
+            form["CustomField"] = custom_field[:256]
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(url, data=form, auth=(api_key, api_token))
+        return {
+            "triggered": 200 <= resp.status_code < 300,
+            "provider": self.provider_name,
+            "http_status": resp.status_code,
+            "response": resp.json() if resp.content else {},
+        }
+
+    def hangup_call(self, call_sid: str) -> dict[str, Any]:
+        api_key, api_token, sid, sub, _ = self._creds()
+        if not (api_key and api_token and sid):
+            return {"ok": False, "detail": "Exotel credentials not configured"}
+        import httpx
+        url = f"https://{sub}/v1/Accounts/{sid}/Calls/{call_sid}.json"
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(url, data={"Status": "completed"}, auth=(api_key, api_token))
+        return {"ok": 200 <= resp.status_code < 300, "http_status": resp.status_code}
+
+
 PROVIDERS: dict[str, TelephonyProvider] = {
     "livekit_sip": LiveKitSipProvider(),
     "twilio": TwilioProvider(),
     "telnyx": TelnyxProvider(),
     "sarvam_vobiz": SarvamSamvaadProvider(),
+    "exotel": ExotelProvider(),
 }
 
 
@@ -863,6 +987,94 @@ async def trigger_sarvam_outbound(
             created_by=ctx.email,
         )
     return {"org_id": org_id, "call_id": call_id, **res}
+
+
+class ExotelOutboundBody(BaseModel):
+    to_number: str
+    from_number: str = ""
+    caller_id: str = ""
+    status_callback: str = ""
+    record: bool = True
+    confirmed: bool = True
+
+
+@router.get("/exotel/health")
+def exotel_health(_ctx: AuthContext = Depends(require_org_context)):
+    prov = PROVIDERS["exotel"]
+    assert isinstance(prov, ExotelProvider)
+    return prov.health_check()
+
+
+@router.post("/exotel/outbound")
+def trigger_exotel_outbound(
+    body: ExotelOutboundBody,
+    ctx: AuthContext = Depends(require_org_roles({"owner", "admin", "member"})),
+):
+    from backend.billing import BillingError, billing_store
+    from backend.campaigns import campaign_engine_store
+    from backend.governance import governance_store
+    from phone_utils import is_valid_phone_number, normalize_phone_number
+
+    org_id = str(ctx.org_id or "")
+    blocked, block_reason = governance_store.is_outbound_blocked(org_id)
+    if blocked:
+        raise HTTPException(status_code=403, detail=block_reason)
+    to_number = normalize_phone_number(body.to_number)
+    if not is_valid_phone_number(to_number):
+        raise HTTPException(status_code=400, detail="Valid E.164 to_number is required")
+    if campaign_engine_store.is_dnc(org_id, to_number):
+        raise HTTPException(status_code=403, detail=f"Number {to_number} is on the Do-Not-Call list")
+    if not body.confirmed:
+        raise HTTPException(status_code=400, detail="Confirmed outbound consent required")
+
+    prov = PROVIDERS["exotel"]
+    assert isinstance(prov, ExotelProvider)
+    if not prov.is_configured():
+        raise HTTPException(
+            status_code=503,
+            detail=f"Exotel not fully configured; missing: {', '.join(prov.missing_fields())}",
+        )
+
+    call_id = f"exotel_{uuid.uuid4().hex[:12]}"
+    try:
+        reservation = billing_store.reserve_call_funds(
+            org_id,
+            call_id,
+            idempotency_key=f"reserve_{call_id}",
+            actor={"user_id": str(ctx.user_id), "email": ctx.email, "role": ctx.role},
+        )
+    except BillingError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    res = prov.trigger_outbound_call(
+        to_number,
+        from_number=body.from_number,
+        caller_id=body.caller_id,
+        status_callback=body.status_callback,
+        record=body.record,
+        custom_field=org_id,
+    )
+    if not res.get("triggered"):
+        if reservation:
+            billing_store.release_call_reservation(org_id, call_id, reason="exotel_trigger_failed")
+        raise HTTPException(status_code=502, detail=res.get("limitation") or "Exotel outbound trigger failed")
+    return {
+        "ok": True,
+        "provider": "exotel",
+        "to_number": to_number,
+        "result": res,
+        "reservation_id": reservation.get("ledger_id") if reservation else None,
+    }
+
+
+@router.post("/exotel/calls/{call_sid}/hangup")
+def hangup_exotel_call(
+    call_sid: str,
+    _ctx: AuthContext = Depends(require_org_roles({"owner", "admin", "member"})),
+):
+    prov = PROVIDERS["exotel"]
+    assert isinstance(prov, ExotelProvider)
+    return prov.hangup_call(call_sid)
 
 
 @admin_router.get("/numbers")

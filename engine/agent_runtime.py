@@ -158,7 +158,7 @@ SYSTEM_PROMPT_TOKEN_BUDGET = int(os.environ.get("SYSTEM_PROMPT_TOKEN_BUDGET", "1
 def get_live_config(phone_number: str | None = None):
     """Load config — VK Realty file config only when USE_FILE_CONFIG_ONLY is set."""
     config = {}
-    use_file_only = os.environ.get("USE_FILE_CONFIG_ONLY", "true").strip().lower() in (
+    use_file_only = os.environ.get("USE_FILE_CONFIG_ONLY", "false").strip().lower() in (
         "1", "true", "yes", "on",
     )
     paths = []
@@ -215,8 +215,8 @@ def get_live_config(phone_number: str | None = None):
         "tts_language": "te-IN",
         "tts_provider": "cartesia",
         "gemini_tts_model": "gemini-3.1-flash-tts-preview",
-        "cartesia_tts_model": "sonic-3.5",
-        "stt_provider": "sarvam",
+        "cartesia_tts_model": "sonic-latest",
+        "stt_provider": "deepgram",
         "language": "te",
         "stt_language": "unknown",
         "lang_preset": "tinglish",
@@ -1569,6 +1569,26 @@ class VoiceAgentAssistant(Agent):
                     final_instructions = f"{final_instructions}\n\n{grounding['prompt_block']}"
         except Exception as rag_exc:
             logger.debug("[RAG] Optional tenant KB enrichment skipped: %s", rag_exc)
+        if live_config_loaded.get("_is_dynamic_db_agent"):
+            from agent_config_loader import validate_agent_identity
+
+            id_check = validate_agent_identity(live_config_loaded, final_instructions)
+            logger.info(
+                "[IDENTITY-CHECK] agent_id=%s tenant_id=%s config_version=%s "
+                "prompt_template_version=%s assistant_name=%s business_name=%s "
+                "prompt_source=%s valid=%s errors=%s",
+                live_config_loaded.get("agent_id") or "-",
+                live_config_loaded.get("org_id") or "-",
+                live_config_loaded.get("config_version") or "-",
+                live_config_loaded.get("prompt_template_version") or "v2-isolated",
+                id_check["assistant_name"] or "-",
+                id_check["business_name"] or "-",
+                live_config_loaded.get("prompt_source") or "db_agent",
+                id_check["valid"],
+                id_check["errors"] or "none",
+            )
+            if not id_check["valid"]:
+                logger.warning("[IDENTITY-CHECK] Validation warnings for agent %s: %s", live_config_loaded.get("agent_id"), id_check["errors"])
         logger.info(
             "[PROMPT] Compiled static prompt: %d tokens (budget: %d, hash: %s)",
             compiled.token_count,
@@ -3498,12 +3518,13 @@ async def entrypoint(ctx: JobContext):
         try:
             sb = await db.get_supabase()
             if sb:
-                sb.table("call_transcripts").insert({
+                row = db.inject_org_id({
                     "call_room_id": ctx.room.name,
                     "phone":        normalize_phone_number(livekit_caller_phone),
                     "role":         role,
                     "content":      content,
-                }).execute()
+                })
+                sb.table("call_transcripts").insert(row).execute()
         except Exception as e:
             err = str(e)
             if "PGRST205" in err and "call_transcripts" in err.lower():
@@ -3644,13 +3665,14 @@ async def entrypoint(ctx: JobContext):
         try:
             sb = await db.get_supabase()
             if sb:
-                sb.table("active_calls").upsert({
+                row = db.inject_org_id({
                     "room_id":     ctx.room.name,
                     "phone":       caller_phone,
                     "caller_name": caller_name,
                     "status":      status,
                     "last_updated": now_utc().isoformat(),
-                }).execute()
+                })
+                sb.table("active_calls").upsert(row).execute()
         except Exception as e:
             err = str(e)
             if "PGRST205" in err and "active_calls" in err.lower():
@@ -4042,6 +4064,42 @@ async def entrypoint(ctx: JobContext):
             pass
 
         duration = int((now_utc() - call_start_time).total_seconds())
+
+        # Billing usage metering — finalize wallet charge idempotently for this call.
+        try:
+            usage_org_id = str(live_config.get("org_id") or dispatch_meta.get("org_id") or "").strip()
+            if usage_org_id:
+                from workers.usage_worker import record_call_usage
+
+                usage_call_id = str(
+                    dispatch_meta.get("call_id")
+                    or dispatch_meta.get("bulk_call_id")
+                    or shutdown_ctx.room.name
+                    or ""
+                ).strip()
+                if usage_call_id:
+                    usage_res = record_call_usage(
+                        usage_org_id,
+                        usage_call_id,
+                        float(duration),
+                        0,
+                        provider="livekit_sip",
+                        provider_call_id=usage_call_id,
+                        campaign_id=None,
+                        agent_id=dynamic_agent_id,
+                        connected=duration > 0,
+                        failed=duration <= 0,
+                        failure_reason="" if duration > 0 else "no_connected_duration",
+                    )
+                    logger.info(
+                        "[USAGE] Metered call %s for org %s (duration=%ss duplicate=%s)",
+                        usage_call_id,
+                        usage_org_id,
+                        duration,
+                        usage_res.get("duplicate"),
+                    )
+        except Exception as usage_exc:
+            logger.warning("[USAGE] Call metering skipped: %s", usage_exc)
 
         # Booking
         booking_status_msg = "No booking"

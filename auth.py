@@ -131,6 +131,8 @@ def is_auth_enabled() -> bool:
 
 
 def _is_auth_disabled() -> bool:
+    if os.environ.get("ENVIRONMENT", "").strip().lower() == "production":
+        return False
     return os.environ.get("DISABLE_AUTH", "").lower() == "true"
 
 

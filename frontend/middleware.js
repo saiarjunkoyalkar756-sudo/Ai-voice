@@ -120,17 +120,11 @@ export default function middleware(request) {
     return Response.redirect(new URL('https://app.voicelyai.in/'), 308);
   }
 
-  // Canonical Framer marketing subpages (overrides static *.html / directory index.html)
+  // Canonical Framer marketing subpages. Only /solutions intentionally overrides the
+  // static directory index so it matches the in-app SPA page. All legal/contact/about/
+  // blog/customers/pricing routes must serve the bespoke static HTML pages.
   const CANONICAL_SUBPAGES = new Set([
     '/solutions',
-    '/pricing',
-    '/security',
-    '/blog',
-    '/about',
-    '/contact',
-    '/customers',
-    '/privacy',
-    '/terms',
   ]);
   const noSlash = path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
   if (CANONICAL_SUBPAGES.has(noSlash)) {

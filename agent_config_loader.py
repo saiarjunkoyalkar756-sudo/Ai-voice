@@ -110,30 +110,159 @@ def _as_dict(value: Any) -> dict:
     return {}
 
 
+def _extract_business_name(agent: Any) -> str:
+    meta = agent.metadata or {}
+    biz = str(meta.get("business_name") or "").strip()
+    if biz:
+        return biz
+    name = str(agent.name or "").strip()
+    for sep in (" — ", " - ", " from "):
+        if sep in name:
+            parts = [p.strip() for p in name.split(sep, 1) if p.strip()]
+            if len(parts) == 2:
+                return parts[1]
+    return ""
+
+
+def _resolve_config_version(agent: Any) -> str:
+    meta = agent.metadata or {}
+    explicit = str(meta.get("config_version") or "").strip()
+    if explicit:
+        return explicit
+    updated = getattr(agent, "updated_at", None)
+    if updated:
+        return str(updated)[:19]
+    seed = f"{agent.id}:{agent.name}:{agent.welcome_message or ''}:{agent.system_prompt or ''}"
+    return f"v-{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:10]}"
+
+
+def validate_agent_identity(
+    live_config: dict[str, Any],
+    compiled_prompt: str = "",
+) -> dict[str, Any]:
+    """Validate resolved agent identity and guard against cross-business prompt leaks."""
+    errors: list[str] = []
+    assistant_name = str(live_config.get("agent_name") or "").strip()
+    business_name = str(live_config.get("business_name") or "").strip()
+    purpose = str(live_config.get("agent_purpose") or "").strip()
+
+    if not assistant_name:
+        errors.append("Assistant name is empty.")
+    if not business_name:
+        errors.append("Business name is empty.")
+    if not purpose:
+        errors.append("Primary purpose is empty.")
+
+    if compiled_prompt:
+        low_prompt = compiled_prompt.lower()
+        if assistant_name and assistant_name.lower() not in low_prompt:
+            errors.append("Final prompt is missing the resolved assistant name.")
+        if business_name and business_name.lower() not in low_prompt:
+            errors.append("Final prompt is missing the resolved business name.")
+
+        # Detect accidental leak of the legacy default VK Realty / Arjun identity
+        biz_low = business_name.lower()
+        name_low = assistant_name.lower()
+        is_vk = "vk realty" in biz_low or "vk reality" in biz_low
+        is_arjun = name_low == "arjun"
+        if not is_vk and ("vk realty" in low_prompt or "vk reality" in low_prompt):
+            errors.append("Conflicting legacy business identity ('VK Realty') detected in prompt.")
+        if not is_arjun and "arjun reddy" in low_prompt:
+            errors.append("Conflicting legacy assistant identity ('Arjun Reddy') detected in prompt.")
+
+    return {
+        "valid": len(errors) == 0,
+        "errors": errors,
+        "assistant_name": assistant_name,
+        "business_name": business_name,
+        "primary_purpose": purpose,
+    }
+
+
 def apply_db_agent_to_live_config(
     live_config: dict,
     full_config: FullAgentConfig,
 ) -> dict:
-    """Merge database agent config into the legacy live_config dict used by agent.py."""
+    """Merge database agent config into an isolated live_config dict used by agent.py."""
     agent = full_config.agent
     merged = dict(live_config)
+    meta = dict(agent.metadata or {})
+
+    business_name = _extract_business_name(agent)
+    config_version = _resolve_config_version(agent)
+    assistant_name = str(agent.name or "").strip()
+    org_id = str(meta.get("org_id") or getattr(agent, "org_id", "") or "").strip()
+    purpose = str(agent.purpose or "").strip()
+
+    # Clear any stale cached prompt from base_live_config
+    merged.pop("_compiled_system_prompt", None)
 
     merged["agent_instructions"] = full_config.merged_system_prompt()
-    merged["first_line"] = agent.welcome_message or merged.get("first_line", "")
+    merged["first_line"] = (
+        agent.welcome_message
+        or f"Hello! I'm {assistant_name}, the AI assistant for {business_name or 'our team'}."
+    )
     merged["llm_provider"] = "gemini"
     merged["llm_temperature"] = float(agent.temperature)
     gem_model = os.environ.get("GEMINI_MODEL") or merged.get("gemini_model") or "gemini-3.5-flash-lite"
     merged["gemini_model"] = gem_model
     merged["llm_model"] = gem_model
-    merged["tts_voice"] = agent.tts_voice_id or merged.get("tts_voice", "kavya")
-    merged["tts_provider"] = agent.tts_provider or merged.get("tts_provider", "sarvam")
-    stt_provider = os.environ.get("STT_PROVIDER") or agent.stt_provider or merged.get("stt_provider", "sarvam")
+    raw_tts_provider = str(agent.tts_provider or merged.get("tts_provider") or "cartesia").strip().lower()
+    if raw_tts_provider == "sarvam" and os.environ.get("ALLOW_SARVAM_TTS", "false").strip().lower() not in ("1", "true", "yes", "on"):
+        logger.warning(
+            "[AGENT-CONFIG] Agent %s requested sarvam TTS, overriding to cartesia (sonic-latest) to avoid 402 out-of-credits error.",
+            agent.id,
+        )
+        raw_tts_provider = "cartesia"
+        merged["cartesia_tts_model"] = "sonic-latest"
+    merged["tts_voice"] = agent.tts_voice_id or merged.get("tts_voice", "nivas")
+    merged["tts_provider"] = raw_tts_provider
+    merged["_effective_tts_provider"] = raw_tts_provider
+    stt_provider = str(os.environ.get("STT_PROVIDER") or agent.stt_provider or merged.get("stt_provider") or "deepgram").strip().lower()
+    if stt_provider == "sarvam" and os.environ.get("ALLOW_SARVAM_STT", "false").strip().lower() not in ("1", "true", "yes", "on"):
+        logger.warning(
+            "[AGENT-CONFIG] Agent %s requested sarvam STT, overriding to deepgram (nova-2-general) to avoid out-of-credits crash.",
+            agent.id,
+        )
+        stt_provider = "deepgram"
     merged["stt_provider"] = stt_provider
-    merged["stt_model"] = _normalize_stt_model(stt_provider, agent.stt_model)
+    merged["stt_model"] = _normalize_stt_model(stt_provider, agent.stt_model if stt_provider != "deepgram" else "nova-2-general")
     merged["agent_id"] = str(agent.id)
-    merged["agent_name"] = agent.name
-    merged["agent_purpose"] = agent.purpose or ""
+    merged["org_id"] = org_id
+    merged["agent_name"] = assistant_name
+    merged["business_name"] = business_name
+    merged["agent_purpose"] = purpose
+    merged["config_version"] = config_version
+    merged["prompt_template_version"] = "v2-isolated"
+    merged["prompt_source"] = "db_agent"
+    merged["_is_dynamic_db_agent"] = True
     merged["max_call_duration_seconds"] = agent.max_call_duration_seconds
+
+    # Provide an isolated per-agent backstory so identity_shield NEVER injects Arjun / VK Realty
+    isolated_backstory: dict[str, Any] = {
+        "name": assistant_name,
+        "full_name": assistant_name,
+        "role": purpose or "AI Assistant",
+        "company": business_name or assistant_name,
+        "work_schedule": str(meta.get("operating_hours") or ""),
+        "office_location": str(meta.get("location") or ""),
+        "manager": "",
+        "experience_years": 0,
+    }
+    merged["backstory"] = isolated_backstory
+    merged["employee_backstory"] = isolated_backstory
+
+    logger.info(
+        "[AGENT-CONFIG] Resolved dynamic agent: agent_id=%s tenant_id=%s config_version=%s "
+        "prompt_template_version=%s assistant_name=%s business_name=%s prompt_source=%s",
+        merged["agent_id"],
+        org_id or "-",
+        config_version,
+        merged["prompt_template_version"],
+        assistant_name,
+        business_name or "-",
+        merged["prompt_source"],
+    )
 
     from language_router import (
         HME_PRESET,
@@ -232,18 +361,22 @@ async def resolve_dynamic_agent_config(
     """
     Resolve runtime config from job metadata + DB agent.
 
-    Returns:
-        (live_config, agent_id, full_config)
+    An explicit agent_id in job metadata ALWAYS loads that agent's isolated DB
+    config (even during pre-publish demo calls when is_active=False) and NEVER
+    silently falls back to the legacy VK Realty / Arjun config.json.
     """
-    if os.environ.get("USE_FILE_CONFIG_ONLY", "true").strip().lower() in ("1", "true", "yes", "on"):
-        logger.info("[AGENT-CONFIG] DB/preset agents disabled — using config.json (VK Realty Arjun)")
+    meta = metadata or {}
+    explicit_agent_id = str(meta.get("agent_id") or "").strip() or None
+    is_demo = bool(meta.get("is_demo"))
+
+    if not explicit_agent_id and os.environ.get("USE_FILE_CONFIG_ONLY", "false").strip().lower() in ("1", "true", "yes", "on"):
+        logger.info("[AGENT-CONFIG] No explicit agent_id and USE_FILE_CONFIG_ONLY=true — using config.json")
         return base_live_config, None, None
 
-    meta = metadata or {}
     agent_id = (
-        meta.get("agent_id")
+        explicit_agent_id
         or os.environ.get("DEFAULT_AGENT_ID")
-        or (DEFAULT_AGENT_ID if meta.get("is_demo") else None)
+        or (DEFAULT_AGENT_ID if is_demo else None)
     )
 
     if not agent_id:
@@ -258,18 +391,29 @@ async def resolve_dynamic_agent_config(
             logger.warning("[AGENT-CONFIG] agent_id=%s not found — using default config", agent_id)
             return base_live_config, None, None
 
-        if not full.agent.is_active:
+        if not full.agent.is_active and not (is_demo and explicit_agent_id):
             logger.warning(
-                "[AGENT-CONFIG] agent '%s' is inactive — using default config",
+                "[AGENT-CONFIG] agent '%s' (%s) is inactive and not a targeted demo — using default config",
                 full.agent.name,
+                agent_id,
             )
             return base_live_config, None, None
 
         merged = apply_db_agent_to_live_config(base_live_config, full)
+        # Apply explicit metadata overrides if provided by demo dispatcher
+        if meta.get("business_name") and not merged.get("business_name"):
+            merged["business_name"] = str(meta["business_name"]).strip()
+            merged["backstory"]["company"] = merged["business_name"]
+        if meta.get("org_id") and not merged.get("org_id"):
+            merged["org_id"] = str(meta["org_id"]).strip()
+
         logger.info(
-            "[AGENT-CONFIG] Loaded dynamic agent '%s' (%s) from DB",
-            full.agent.name,
+            "[AGENT-CONFIG] Loaded dynamic agent '%s' (business='%s', id=%s, version=%s, demo=%s)",
+            merged.get("agent_name"),
+            merged.get("business_name"),
             agent_id,
+            merged.get("config_version"),
+            is_demo,
         )
         return merged, str(agent_id), full
     except Exception as exc:

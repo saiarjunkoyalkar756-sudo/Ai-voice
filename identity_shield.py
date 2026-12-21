@@ -250,18 +250,30 @@ _backstory_cache: dict[str, Any] | None = None
 
 
 def load_backstory(config: dict | None = None) -> dict[str, Any]:
-    """Load employee backstory from config or defaults."""
+    """Load employee backstory from config or defaults.
+
+    For dynamic multi-tenant DB agents (_is_dynamic_db_agent=True or custom
+    per-agent backstory), NEVER read/write the global _backstory_cache and
+    NEVER merge legacy VK Realty / Arjun defaults or employee_backstory.json.
+    """
+    if config:
+        custom = config.get("employee_backstory") or config.get("backstory")
+        if config.get("_is_dynamic_db_agent") or isinstance(custom, dict):
+            isolated = dict(custom) if isinstance(custom, dict) else {}
+            if config.get("agent_name") and not isolated.get("name"):
+                isolated["name"] = str(config["agent_name"]).strip()
+                isolated["full_name"] = isolated["name"]
+            if config.get("business_name") and not isolated.get("company"):
+                isolated["company"] = str(config["business_name"]).strip()
+            if config.get("agent_purpose") and not isolated.get("role"):
+                isolated["role"] = str(config["agent_purpose"]).strip()
+            return isolated
+
     global _backstory_cache
     if _backstory_cache is not None:
         return _backstory_cache
 
     backstory = dict(_DEFAULT_BACKSTORY)
-
-    # Override from config
-    if config:
-        custom = config.get("employee_backstory") or config.get("backstory")
-        if isinstance(custom, dict):
-            backstory.update(custom)
 
     # Override from file
     backstory_path = Path(__file__).resolve().parent / "data" / "employee_backstory.json"

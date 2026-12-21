@@ -1,0 +1,247 @@
+{
+  "name": "voicely-frontend",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  "deploy": {
+    "install": "npm install",
+    "build": "npm run build",
+    "output_directory": "."
+  },
+  "routes": {
+    "/platform": {
+      "to": "/platform.html"
+    },
+    "/pricing": {
+      "to": "/pricing.html"
+    },
+    "/contact": {
+      "to": "/contact.html"
+    },
+    "/use-cases": {
+      "to": "/use-cases/index.html"
+    },
+    "/use-cases/emi-reminders": {
+      "to": "/use-cases/emi-reminders.html"
+    },
+    "/use-cases/cod-confirmation": {
+      "to": "/use-cases/cod-confirmation.html"
+    },
+    "/use-cases/lead-followup": {
+      "to": "/use-cases/lead-followup.html"
+    },
+    "/use-cases/appointment-booking": {
+      "to": "/use-cases/appointment-booking.html"
+    },
+    "/solutions": {
+      "to": "/subpages/solutions.html"
+    },
+    "/solutions/ecommerce": {
+      "to": "/solutions/ecommerce.html"
+    },
+    "/solutions/bfsi-lending": {
+      "to": "/solutions/bfsi-lending.html"
+    },
+    "/solutions/healthcare": {
+      "to": "/solutions/healthcare.html"
+    },
+    "/solutions/insurance": {
+      "to": "/solutions/insurance.html"
+    },
+    "/solutions/real-estate": {
+      "to": "/solutions/real-estate.html"
+    },
+    "/languages": {
+      "to": "/languages/index.html"
+    },
+    "/languages/hindi": {
+      "to": "/languages/hindi.html"
+    },
+    "/languages/hinglish": {
+      "to": "/languages/hinglish.html"
+    },
+    "/languages/marathi": {
+      "to": "/languages/marathi.html"
+    },
+    "/languages/telugu": {
+      "to": "/languages/telugu.html"
+    },
+    "/languages/tamil": {
+      "to": "/languages/tamil.html"
+    },
+    "/languages/gujarati": {
+      "to": "/languages/gujarati.html"
+    },
+    "/languages/kannada": {
+      "to": "/languages/kannada.html"
+    },
+    "/languages/bengali": {
+      "to": "/languages/bengali.html"
+    },
+    "/languages/malayalam": {
+      "to": "/languages/malayalam.html"
+    },
+    "/languages/punjabi": {
+      "to": "/languages/punjabi.html"
+    },
+    "/blog": {
+      "to": "/blog.html"
+    },
+    "/blog/dnd-compliance-ai-calling-india": {
+      "to": "/blog/dnd-compliance-ai-calling-india.html"
+    },
+    "/blog/reduce-rto-cod-confirmation-calls": {
+      "to": "/blog/reduce-rto-cod-confirmation-calls.html"
+    },
+    "/blog/hinglish-voice-ai-lead-qualification": {
+      "to": "/blog/hinglish-voice-ai-lead-qualification.html"
+    },
+    "/customers": {
+      "to": "/customers.html"
+    },
+    "/about": {
+      "to": "/about.html"
+    },
+    "/security": {
+      "to": "/security.html"
+    },
+    "/careers": {
+      "to": "/careers.html"
+    },
+    "/privacy": {
+      "to": "/privacy.html"
+    },
+    "/compare": {
+      "to": "/compare.html"
+    },
+    "/terms": {
+      "to": "/terms.html"
+    },
+    "/solutions/education": {
+      "to": "/solutions/education.html"
+    },
+    "/solutions/lead-qualification": {
+      "to": "/solutions/lead-qualification.html"
+    },
+    "/blog/how-ai-voice-agents-work-india": {
+      "to": "/blog/how-ai-voice-agents-work-india.html"
+    },
+    "/blog/ai-telecaller-vs-human-telecaller": {
+      "to": "/blog/ai-telecaller-vs-human-telecaller.html"
+    },
+    "/blog/reducing-missed-leads-ai-calling": {
+      "to": "/blog/reducing-missed-leads-ai-calling.html"
+    },
+    "/blog/telugu-hinglish-ai-voice-agents": {
+      "to": "/blog/telugu-hinglish-ai-voice-agents.html"
+    },
+    "/blog/automating-emi-reminders-india": {
+      "to": "/blog/automating-emi-reminders-india.html"
+    },
+    "/blog/connecting-ai-calling-with-crm": {
+      "to": "/blog/connecting-ai-calling-with-crm.html"
+    },
+    "/blog/ai-appointment-reminders-clinics": {
+      "to": "/blog/ai-appointment-reminders-clinics.html"
+    },
+    "/blog/ai-calling-automation-workflows": {
+      "to": "/blog/ai-calling-automation-workflows.html"
+    },
+    "/blog/measuring-roi-ai-voice-agents": {
+      "to": "/blog/measuring-roi-ai-voice-agents.html"
+    },
+    "/login": {
+      "to": "/login.html"
+    },
+    "/demo": {
+      "to": "/demo.html"
+    },
+    "/thank-you": {
+      "to": "/thank-you.html"
+    },
+    "/refund-policy": {
+      "to": "/refund-policy.html"
+    },
+    "/cookie-policy": {
+      "to": "/cookie-policy.html"
+    },
+    "/status": {
+      "to": "/status/index.html"
+    },
+    "/lab": {
+      "to": "/lab/index.html"
+    },
+    "/support": {
+      "to": "/support/index.html"
+    },
+    "/partners": {
+      "to": "/partners/index.html"
+    },
+    "/admin": {
+      "to": "/admin/index.html"
+    },
+    "/crm": {
+      "to": "/client-crm/index.html"
+    },
+    "/client-crm": {
+      "to": "/client-crm/index.html"
+    },
+    "/subpages/features": {
+      "to": "/platform",
+      "status": 308
+    },
+    "/subpages/features.html": {
+      "to": "/platform",
+      "status": 308
+    },
+    "/subpages/customers": {
+      "to": "/customers",
+      "status": 308
+    },
+    "/subpages/customers.html": {
+      "to": "/customers",
+      "status": 308
+    },
+    "/subpages/compare": {
+      "to": "/compare",
+      "status": 308
+    },
+    "/subpages/compare.html": {
+      "to": "/compare",
+      "status": 308
+    },
+    "/subpages/solutions_recruiting": {
+      "to": "/use-cases/cod-confirmation",
+      "status": 308
+    },
+    "/subpages/solutions_founders": {
+      "to": "/use-cases/emi-reminders",
+      "status": 308
+    },
+    "/subpages/solutions_customer-success": {
+      "to": "/use-cases/appointment-booking",
+      "status": 308
+    },
+    "/subpages/solutions_sales": {
+      "to": "/use-cases/lead-followup",
+      "status": 308
+    },
+    "/solutions/recruiting": {
+      "to": "/use-cases/cod-confirmation",
+      "status": 308
+    },
+    "/solutions/founders": {
+      "to": "/use-cases/emi-reminders",
+      "status": 308
+    },
+    "/solutions/customer-success": {
+      "to": "/use-cases/appointment-booking",
+      "status": 308
+    },
+    "/solutions/sales": {
+      "to": "/use-cases/lead-followup",
+      "status": 308
+    }
+  }
+}

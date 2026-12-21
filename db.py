@@ -11,7 +11,7 @@ from supabase import create_client, Client
 from phone_utils import normalize_phone_number, phone_match_variants
 from secrets_manager import get_secret
 from utils import is_booking_confirmed, sanitize_caller_name
-from tenancy import apply_org_filter, inject_org_id
+from tenancy import apply_org_filter, get_request_org_id, inject_org_id
 
 logger = logging.getLogger("db")
 
@@ -665,6 +665,7 @@ async def save_local_appointment(
     created_at = now_utc().isoformat()
     record = {
         "id": booking_id,
+        "org_id": str(get_request_org_id() or ""),
         "phone": normalized_phone,
         "caller_name": sanitize_caller_name(caller_name) or normalized_phone,
         "scheduled_at": scheduled_at,
@@ -710,8 +711,19 @@ async def save_local_appointment(
     return {"success": True, "booking_id": record["id"], "record": _appointment_dashboard_row(record)}
 
 
-async def fetch_local_appointments(limit: int = 500) -> list[dict]:
-    rows = [_appointment_dashboard_row(r) for r in _load_local_appointments()]
+async def fetch_local_appointments(
+    limit: int = 500,
+    org_id: str | None = None,
+    is_superadmin: bool = False,
+) -> list[dict]:
+    active_org = str(org_id or get_request_org_id() or "").strip()
+    raw_records = _load_local_appointments()
+    if not is_superadmin:
+        if not active_org:
+            raw_records = []
+        else:
+            raw_records = [r for r in raw_records if str(r.get("org_id") or "").strip() == active_org]
+    rows = [_appointment_dashboard_row(r) for r in raw_records]
     rows.sort(key=lambda x: str(x.get("appointment_time") or ""), reverse=True)
     return rows[:limit]
 

@@ -20,7 +20,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from auth import require_auth_context
+from backend.tenancy import require_org_context
 from tenancy import AuthContext, set_request_org
 
 logger = logging.getLogger("whatsapp_routes")
@@ -77,17 +77,17 @@ async def _proxy(method: str, path: str, *, json: dict | None = None) -> dict:
 
 
 @router.post("/whatsapp/session/start")
-async def whatsapp_session_start(ctx: AuthContext = Depends(require_auth_context)):
+async def whatsapp_session_start(ctx: AuthContext = Depends(require_org_context)):
     return await _proxy("POST", "/whatsapp/session/start", json={"org_id": ctx.org_id})
 
 
 @router.get("/whatsapp/session/status")
-async def whatsapp_session_status(ctx: AuthContext = Depends(require_auth_context)):
+async def whatsapp_session_status(ctx: AuthContext = Depends(require_org_context)):
     return await _proxy("GET", f"/whatsapp/session/{ctx.org_id}/status")
 
 
 @router.post("/whatsapp/session/stop")
-async def whatsapp_session_stop(ctx: AuthContext = Depends(require_auth_context)):
+async def whatsapp_session_stop(ctx: AuthContext = Depends(require_org_context)):
     return await _proxy("POST", f"/whatsapp/session/{ctx.org_id}/stop")
 
 
@@ -97,7 +97,7 @@ class PairingCodeBody(BaseModel):
 
 @router.post("/whatsapp/session/pairing-code")
 async def whatsapp_pairing_code(
-    body: PairingCodeBody, ctx: AuthContext = Depends(require_auth_context)
+    body: PairingCodeBody, ctx: AuthContext = Depends(require_org_context)
 ):
     return await _proxy(
         "POST",

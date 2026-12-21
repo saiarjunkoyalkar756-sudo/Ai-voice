@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from auth import create_api_settings_token, require_api_settings_access, require_auth, require_superadmin
 from backend.security import auth_rate_limiter, safe_subpath
-from backend.tenancy import require_org_roles
+from backend.tenancy import require_org_context, require_org_roles
 from tenancy import AuthContext
 from env_manager import api_settings_password, get_api_keys_for_dashboard, update_env_keys
 from dashboard_analytics import (
@@ -210,10 +210,46 @@ async def api_leads(
         return {"leads": [], "total": 0, "page": page, "page_size": page_size, "total_pages": 1}
 
 
+async def _assert_phone_in_org(normalized_phone: str, ctx: AuthContext) -> None:
+    """Verify caller phone belongs to the active org unless superadmin in admin scope."""
+    if ctx.is_superadmin and ctx.scope != "customer":
+        return
+    org_id = str(ctx.org_id or "").strip()
+    if not org_id:
+        raise HTTPException(status_code=403, detail="Workspace organization required")
+    try:
+        from backend.leads import lead_store
+        for lead in lead_store.list_leads(org_id):
+            if normalize_phone_number(str(lead.get("phone") or "")) == normalized_phone:
+                return
+    except Exception:
+        pass
+    try:
+        from backend.crm import crm_store
+        for contact in crm_store.list_contacts(org_id):
+            if normalize_phone_number(str(contact.get("phone") or "")) == normalized_phone:
+                return
+    except Exception:
+        pass
+    try:
+        import db
+        sb = await db.get_supabase()
+        if sb:
+            res = sb.table("call_logs").select("id").eq("org_id", org_id).eq("phone_number", normalized_phone).limit(1).execute()
+            if res.data:
+                return
+            res2 = sb.table("leads").select("id").eq("org_id", org_id).eq("phone", normalized_phone).limit(1).execute()
+            if res2.data:
+                return
+    except Exception:
+        pass
+    raise HTTPException(status_code=403, detail="Caller memory does not belong to this workspace")
+
+
 @router.get("/api/lead-memory")
 async def api_lead_memory(
     phone: str = Query(..., min_length=8),
-    user: str = Depends(require_auth),
+    ctx: AuthContext = Depends(require_org_context),
 ):
     """RE Voice memory bundle for CRM — profile, property graph, objections, call artifacts."""
     try:
@@ -223,16 +259,17 @@ async def api_lead_memory(
         normalized = normalize_phone_number(phone)
         if not normalized:
             raise HTTPException(status_code=400, detail="Invalid phone number")
+        await _assert_phone_in_org(normalized, ctx)
         return get_lead_memory_bundle(normalized)
     except HTTPException:
         raise
     except Exception as exc:
         logger.error("lead memory error for %s: %s", phone, exc)
-        return {"phone": phone, "has_memory": False, "error": str(exc)}
+        return {"phone": phone, "has_memory": False, "error": "Unable to load caller memory"}
 
 
 @router.get("/api/memory/remember")
-async def api_memory_remember_state(user: str = Depends(require_auth)):
+async def api_memory_remember_state(_ctx: AuthContext = Depends(require_superadmin)):
     """State of the 'Remember the caller' button."""
     from config_store import read_raw_config
 
@@ -243,7 +280,7 @@ async def api_memory_remember_state(user: str = Depends(require_auth)):
 @router.post("/api/memory/remember")
 async def api_memory_remember_toggle(
     request: Request,
-    user: str = Depends(require_auth),
+    _ctx: AuthContext = Depends(require_superadmin),
 ):
     """The 'Remember the caller' button. Body: {"enabled": true/false}.
 
@@ -264,7 +301,7 @@ async def api_memory_remember_toggle(
 @router.post("/api/memory/forget")
 async def api_memory_forget(
     request: Request,
-    user: str = Depends(require_auth),
+    ctx: AuthContext = Depends(require_org_context),
 ):
     """Erase everything remembered about one caller. Body: {"phone": "+91…"}.
 
@@ -277,13 +314,14 @@ async def api_memory_forget(
     normalized = normalize_phone_number(str(body.get("phone") or ""))
     if not normalized:
         raise HTTPException(status_code=400, detail="Invalid phone number")
+    await _assert_phone_in_org(normalized, ctx)
     return await forget_caller(normalized)
 
 
 @router.get("/api/memory/container")
 async def api_memory_container(
     phone: str = Query(..., min_length=8),
-    user: str = Depends(require_auth),
+    ctx: AuthContext = Depends(require_org_context),
 ):
     """Inspect the memory container for one caller (what do we remember?)."""
     from phone_utils import normalize_phone_number
@@ -292,6 +330,7 @@ async def api_memory_container(
     normalized = normalize_phone_number(phone)
     if not normalized:
         raise HTTPException(status_code=400, detail="Invalid phone number")
+    await _assert_phone_in_org(normalized, ctx)
     return memory_container_summary(normalized)
 
 
@@ -507,7 +546,7 @@ class BusinessHoursBody(BaseModel):
 
 
 @router.get("/api/settings/business-hours")
-async def get_business_hours(user: str = Depends(require_auth)):
+async def get_business_hours(_ctx: AuthContext = Depends(require_superadmin)):
     config = _read_full_config()
     defaults = BusinessHoursBody().model_dump()
     stored = config.get("business_hours") or {}
@@ -515,7 +554,7 @@ async def get_business_hours(user: str = Depends(require_auth)):
 
 
 @router.post("/api/settings/business-hours")
-async def post_business_hours(body: BusinessHoursBody, user: str = Depends(require_auth)):
+async def post_business_hours(body: BusinessHoursBody, _ctx: AuthContext = Depends(require_superadmin)):
     payload = body.model_dump()
     _write_config_section("business_hours", payload)
     return {"success": True, "business_hours": payload}
@@ -531,7 +570,7 @@ class NotificationsBody(BaseModel):
 
 
 @router.get("/api/settings/notifications")
-async def get_notifications(user: str = Depends(require_auth)):
+async def get_notifications(_ctx: AuthContext = Depends(require_superadmin)):
     config = _read_full_config()
     defaults = NotificationsBody(
         alert_phone=os.environ.get("DEFAULT_TRANSFER_NUMBER", ""),
@@ -542,7 +581,7 @@ async def get_notifications(user: str = Depends(require_auth)):
 
 
 @router.post("/api/settings/notifications")
-async def post_notifications(body: NotificationsBody, user: str = Depends(require_auth)):
+async def post_notifications(body: NotificationsBody, _ctx: AuthContext = Depends(require_superadmin)):
     if body.whatsapp_alerts and body.alert_phone and not is_valid_phone_number(
         normalize_phone_number(body.alert_phone)
     ):
@@ -553,7 +592,7 @@ async def post_notifications(body: NotificationsBody, user: str = Depends(requir
 
 
 @router.get("/api/settings/tone")
-async def get_tone(user: str = Depends(require_auth)):
+async def get_tone(_ctx: AuthContext = Depends(require_superadmin)):
     config = _read_full_config()
     current = config.get("tone_preset", "professional")
     return {
@@ -684,7 +723,7 @@ async def put_api_keys(body: ApiKeysUpdateBody, _ctx: AuthContext = Depends(requ
 
 
 @router.get("/api/settings/phone-numbers")
-async def get_phone_numbers(user: str = Depends(require_auth)):
+async def get_phone_numbers(_ctx: AuthContext = Depends(require_superadmin)):
     raw = os.environ.get("INBOUND_PHONE_NUMBERS") or os.environ.get("SARVAM_AGENT_PHONES", "")
     numbers = [normalize_phone_number(n.strip()) for n in raw.split(",") if n.strip()]
     return {

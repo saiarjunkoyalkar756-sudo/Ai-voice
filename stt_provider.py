@@ -151,7 +151,9 @@ def build_soniox_stt(
     env_provider = (os.environ.get("STT_PROVIDER") or "").strip().lower()
     cfg_provider = (live_config.get("stt_provider") or "").strip().lower()
 
-    if env_provider == "sarvam" or cfg_provider == "sarvam" or os.environ.get("FORCE_SARVAM_STT", "1") == "1":
+    allow_sarvam_stt = os.environ.get("ALLOW_SARVAM_STT", "false").strip().lower() in {"1", "true", "yes", "on"}
+    force_sarvam = (os.environ.get("FORCE_SARVAM_STT", "").strip().lower() in {"1", "true", "yes"})
+    if allow_sarvam_stt and (env_provider == "sarvam" or cfg_provider == "sarvam" or force_sarvam):
         if sarvam_key:
             from livekit.plugins import sarvam
             lang = live_config.get("stt_language") or "te-IN"
@@ -159,6 +161,26 @@ def build_soniox_stt(
                 lang = "te-IN"
             logger.info("[STT] Using Sarvam AI Realtime STT (language=%s)", lang)
             return sarvam.STT(api_key=str(sarvam_key).strip(), language=lang)
+
+    deepgram_key = (os.environ.get("DEEPGRAM_API_KEY") or get_secret("DEEPGRAM_API_KEY") or "").strip()
+    if (cfg_provider == "deepgram" or env_provider == "deepgram" or (not allow_sarvam_stt and cfg_provider == "sarvam")) and deepgram_key:
+        from livekit.plugins import deepgram
+        dg_model = str(live_config.get("stt_model") or "nova-2-general").strip()
+        if "saaras" in dg_model.lower() or "saarika" in dg_model.lower() or "stt-rt" in dg_model.lower():
+            dg_model = "nova-2-general"
+        dg_lang = str(live_config.get("stt_language") or live_config.get("language") or "multi").strip().lower()
+        if dg_lang in ("unknown", "auto", ""):
+            dg_lang = "multi"
+        elif dg_lang.startswith("en"):
+            dg_lang = "en"
+        elif dg_lang.startswith("hi"):
+            dg_lang = "hi"
+        elif dg_lang.startswith("te"):
+            dg_lang = "multi"
+        else:
+            dg_lang = "multi"
+        logger.info("[STT] Using Deepgram Realtime STT (model=%s, language=%s)", dg_model, dg_lang)
+        return deepgram.STT(api_key=deepgram_key, model=dg_model, language=dg_lang, interim_results=True, smart_format=True)
 
     from livekit.plugins.soniox import STT, STTOptions
 
@@ -197,7 +219,7 @@ def build_soniox_stt(
         model=model,
         language_hints=language_hints,
         language_hints_strict=language_hints_strict,
-        context=_vk_realty_context(live_config),
+        context=None if live_config.get("_is_dynamic_db_agent") else _vk_realty_context(live_config),
         sample_rate=16000,
         num_channels=1,
         enable_language_identification=bool(enable_lang_id),

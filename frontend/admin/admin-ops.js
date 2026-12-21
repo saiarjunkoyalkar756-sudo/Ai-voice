@@ -160,8 +160,12 @@ export async function renderBillingRevenueTab(contentEl) {
 }
 
 export async function renderVoiceAITab(contentEl, rerender) {
-  const data = await apiFetch("/api/admin/voice/overview");
+  const [data, provData] = await Promise.all([
+    apiFetch("/api/admin/voice/overview"),
+    apiFetch("/api/admin/providers").catch(() => ({ providers: [] })),
+  ]);
   const providers = data.providers || {};
+  const catalog = provData.providers || [];
   const m = data.metrics || {};
   const calls = data.recent_calls || [];
   contentEl.innerHTML = `
@@ -170,7 +174,31 @@ export async function renderVoiceAITab(contentEl, rerender) {
       <div class="metric-cell"><span class="section-label">Total Voice Minutes</span><strong class="metric-value">${esc(m.total_minutes ?? 0)}</strong><span class="metric-meta">Failed calls: ${esc(m.failed_calls ?? 0)}</span></div>
     </div>
     <div class="card">
-      <h3>Voice AI Provider Controls (Runtime Toggles · Audit Logged)</h3>
+      <h3>AI Provider Control Center (LLM · STT · TTS)</h3>
+      <div id="admin-provider-msg" class="muted" style="margin-bottom:8px"></div>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Provider</th><th>Category</th><th>Key</th><th>Health</th><th>Usage / Cost</th><th>Primary</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${catalog.map((p) => `<tr>
+            <td><strong>${esc(p.label || p.name)}</strong><br/><span class="muted" style="font-size:11px">${esc(p.name)}</span></td>
+            <td><span class="tag tag-info">${esc((p.category || "").toUpperCase())}</span></td>
+            <td><span class="tag ${p.key_configured ? "tag-success" : "tag-warn"}">${p.key_configured ? esc(p.key_masked || "configured") : "missing"}</span></td>
+            <td><span class="tag ${p.health ? "tag-success" : "tag-muted"}">${esc(p.status || "unknown")}</span>${p.last_error ? `<br/><span class="muted" style="font-size:11px">${esc(p.last_error)}</span>` : ""}</td>
+            <td class="muted">${esc(p.requests ?? 0)} req · $${esc((p.estimated_cost_usd ?? 0).toFixed(4))}</td>
+            <td>${p.is_primary ? `<span class="tag tag-success">Primary</span>` : `<button type="button" class="btn btn-secondary btn-sm" data-prov-primary="${esc(p.name)}">Set Primary</button>`}</td>
+            <td>
+              <div class="vk-row-actions">
+                <button type="button" class="btn btn-secondary btn-sm" data-prov-test="${esc(p.name)}">Test</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-prov-key="${esc(p.name)}">${p.key_configured ? "Update Key" : "Add Key"}</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-prov-toggle="${esc(p.name)}" data-next="${!p.enabled}">${p.enabled ? "Disable" : "Enable"}</button>
+              </div>
+            </td>
+          </tr>`).join("") || `<tr><td colspan="7" class="muted">No provider catalog loaded.</td></tr>`}
+        </tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <h3>Legacy Voice Runtime Toggles (Audit Logged)</h3>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>Provider</th><th>Type</th><th>API Key</th><th>Runtime Status</th><th>Action</th></tr></thead><tbody>
         ${Object.entries(providers).map(([key, p]) => `<tr>
           <td><strong>${esc(p.label || key)}</strong></td>
@@ -188,6 +216,41 @@ export async function renderVoiceAITab(contentEl, rerender) {
       </tbody></table></div>
     </div>`;
 
+  contentEl.querySelectorAll("[data-prov-test]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const msg = document.getElementById("admin-provider-msg");
+      if (msg) msg.textContent = `Testing ${btn.dataset.provTest}…`;
+      const res = await apiFetch(`/api/admin/providers/${encodeURIComponent(btn.dataset.provTest)}/test`, { method: "POST" });
+      if (msg) msg.textContent = `${res.provider}: ${res.health ? "HEALTHY" : "UNHEALTHY"} ${res.error ? `(${res.error})` : ""}`;
+      await rerender();
+    });
+  });
+  contentEl.querySelectorAll("[data-prov-key]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const val = prompt(`Enter API key for ${btn.dataset.provKey} (stored encrypted, never shown in full):`);
+      if (!val || !val.trim()) return;
+      await apiFetch(`/api/admin/providers/${encodeURIComponent(btn.dataset.provKey)}/key`, {
+        method: "POST",
+        body: JSON.stringify({ api_key: val.trim() }),
+      });
+      await rerender();
+    });
+  });
+  contentEl.querySelectorAll("[data-prov-toggle]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await apiFetch(`/api/admin/providers/${encodeURIComponent(btn.dataset.provToggle)}/toggle`, {
+        method: "POST",
+        body: JSON.stringify({ enabled: btn.dataset.next === "true" }),
+      });
+      await rerender();
+    });
+  });
+  contentEl.querySelectorAll("[data-prov-primary]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await apiFetch(`/api/admin/providers/${encodeURIComponent(btn.dataset.provPrimary)}/primary`, { method: "POST" });
+      await rerender();
+    });
+  });
   contentEl.querySelectorAll("[data-vp-key]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       await apiFetch("/api/admin/voice/providers", {
@@ -200,8 +263,30 @@ export async function renderVoiceAITab(contentEl, rerender) {
 }
 
 export async function renderSupportAdminTab(contentEl, rerender) {
-  const { tickets = [] } = await apiFetch("/api/admin/support/tickets");
+  const [{ tickets = [] }, demoRes] = await Promise.all([
+    apiFetch("/api/admin/support/tickets").catch(() => ({ tickets: [] })),
+    apiFetch("/api/admin/demo-requests").catch(() => ({ requests: [] })),
+  ]);
+  const demoRequests = demoRes.requests || [];
   contentEl.innerHTML = `
+    <div class="card">
+      <h3>Landing Page Demo Requests (${demoRequests.length})</h3>
+      <p class="muted" style="margin:0 0 10px">Requests submitted from the public contact / demo form (<code>voicelyai.in/contact</code>).</p>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Contact</th><th>Company</th><th>Email / Phone</th><th>Volume</th><th>Message</th><th>Received</th></tr></thead>
+        <tbody>
+          ${demoRequests.map((r) => `<tr>
+            <td><strong>${esc(r.name || "—")}</strong><div class="muted" style="font-size:11px"><code>${esc(r.contact_id || "")}</code></div></td>
+            <td>${esc(r.company || "—")}</td>
+            <td>${esc(r.email || "—")}<div class="muted" style="font-size:11.5px">${esc(r.phone || "")}</div></td>
+            <td>${esc(r.call_volume || "—")}</td>
+            <td style="max-width:260px">${esc(String(r.message || "").slice(0, 140))}</td>
+            <td class="muted" style="white-space:nowrap">${esc(String(r.created_at || "").slice(0, 19).replace("T", " "))}</td>
+          </tr>`).join("") || `<tr><td colspan="6" class="muted">No demo requests yet.</td></tr>`}
+        </tbody>
+      </table></div>
+    </div>
+
     <div class="card">
       <h3>Customer Support Tickets (${tickets.length})</h3>
       <div class="table-wrap"><table class="data-table">
