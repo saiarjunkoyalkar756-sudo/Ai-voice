@@ -254,6 +254,8 @@ def test_razorpay_order_verification_and_webhook(monkeypatch: pytest.MonkeyPatch
             return httpx.Response(200, json={"id": "cust_rzp_1", "email": "own@rzp.test"})
         if req.url.path == "/v1/orders":
             return httpx.Response(200, json={"id": "order_rzp_1", "amount": 50000, "currency": "INR"})
+        if req.url.path == "/v1/payments/pay_1":
+            return httpx.Response(200, json={"id": "pay_1", "order_id": "order_rzp_1", "status": "captured", "amount": 50000, "currency": "INR"})
         return httpx.Response(404, json={"error": {"description": "not found"}})
 
     billing_store.set_provider_override("razorpay", RazorpayBillingProvider(transport=httpx.MockTransport(rzp_handler)))

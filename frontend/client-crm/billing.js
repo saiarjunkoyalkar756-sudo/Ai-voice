@@ -153,7 +153,7 @@ function bindCreditAdderHandlers(prefix, { cur, me, contentEl, rerender, bannerS
     const amtStr = num.toFixed(2);
     showConfirm(
       "Confirm Custom Credit Top-Up",
-      `<p>Credit to Wallet: <strong>${money(amtStr, cur)}</strong></p><p class="muted">Credits post to your immutable wallet ledger only after server-verified payment.</p>`,
+      `Credit to Wallet: ${money(amtStr, cur)}\nCredits post to your immutable wallet ledger only after server-verified payment.`,
       async () => {
         try {
           const res = await apiFetch("/api/v2/billing/checkout", {
@@ -263,7 +263,7 @@ export async function renderBillingWorkspace(contentEl, me, { rerender } = {}) {
     bannerSlot.innerHTML = `<div class="card" style="border-left:4px solid #f59e0b;margin-bottom:16px">Checkout was canceled. No charge was made.</div>`;
   }
 
-  function showConfirm(title, htmlDesc, onConfirm) {
+  function showConfirm(title, descText, onConfirm) {
     const modal = document.getElementById("billing-confirm-modal");
     const tEl = document.getElementById("billing-confirm-title");
     const dEl = document.getElementById("billing-confirm-desc");
@@ -272,7 +272,18 @@ export async function renderBillingWorkspace(contentEl, me, { rerender } = {}) {
     const cancelBtn = document.getElementById("billing-confirm-cancel");
     if (!modal || !okBtn) return;
     tEl.textContent = title;
-    dEl.innerHTML = htmlDesc;
+    dEl.textContent = "";
+    String(descText || "")
+      .replace(/<[^>]*>/g, "")
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .forEach((line, idx) => {
+        const p = document.createElement("p");
+        p.textContent = line;
+        if (idx > 0) p.className = "muted";
+        dEl.appendChild(p);
+      });
     sEl.textContent = "";
     modal.hidden = false;
     modal.style.display = "flex";
@@ -639,7 +650,7 @@ export async function renderBillingWorkspace(contentEl, me, { rerender } = {}) {
       `;
       bodyEl.querySelectorAll("[data-refund-tx]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          showConfirm("Confirm Refund", `<p>Refund <strong>${money(btn.dataset.txAmt, cur)}</strong> for transaction <code>${esc(btn.dataset.refundTx)}</code>?</p>`, async () => {
+        showConfirm("Confirm Refund", `Refund ${money(btn.dataset.txAmt, cur)} for transaction ${String(btn.dataset.refundTx || "")}?`, async () => {
             await apiFetch("/api/v2/billing/refund", {
               method: "POST",
               body: JSON.stringify({ transaction_id: btn.dataset.refundTx, reason: "admin_refund" }),

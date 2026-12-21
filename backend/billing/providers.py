@@ -593,13 +593,54 @@ class RazorpayBillingProvider(BillingProvider):
         expected = hmac.new(secret.encode("utf-8"), signed_str.encode("utf-8"), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, signature):
             return {"verified": False, "status": "failed", "error": "Invalid Razorpay payment signature"}
-        return {
+
+        result: dict[str, Any] = {
             "verified": True,
             "status": "succeeded",
             "provider_payment_id": payment_id,
             "provider_order_id": order_id,
             "provider_subscription_id": sub_id,
         }
+
+        # Server-side payment fetch to independently verify status, order_id, amount, and currency
+        verify_fetch = os.environ.get("RAZORPAY_VERIFY_FETCH", "true").strip().lower() not in {"0", "false", "no", "off"}
+        if verify_fetch and self._key_id():
+            try:
+                payment = self._request("GET", f"/payments/{payment_id}")
+            except PaymentProviderError as exc:
+                return {"verified": False, "status": "failed", "error": f"Unable to verify payment with Razorpay: {exc}"}
+            except Exception:
+                return {"verified": False, "status": "failed", "error": "Unable to verify payment with Razorpay"}
+
+            remote_status = str(payment.get("status") or "").strip().lower()
+            if remote_status not in {"captured"}:
+                return {
+                    "verified": False,
+                    "status": remote_status or "failed",
+                    "error": f"Razorpay payment status is '{remote_status or 'unknown'}', expected 'captured'",
+                }
+
+            remote_order_id = str(payment.get("order_id") or "").strip()
+            if order_id and remote_order_id != order_id:
+                return {
+                    "verified": False,
+                    "status": "failed",
+                    "error": "Razorpay payment does not belong to the specified order",
+                }
+            if remote_order_id:
+                result["provider_order_id"] = remote_order_id
+
+            raw_amt = payment.get("amount")
+            if raw_amt is not None:
+                try:
+                    result["amount"] = str((Decimal(str(raw_amt)) / Decimal("100")).quantize(Decimal("0.01")))
+                except Exception:
+                    return {"verified": False, "status": "failed", "error": "Invalid amount returned by Razorpay"}
+            remote_cur = str(payment.get("currency") or "").upper().strip()
+            if remote_cur:
+                result["currency"] = remote_cur
+
+        return result
 
     def create_subscription(self, org_id: str, plan_code: str, customer_id: str, idempotency_key: str | None = None) -> dict[str, Any]:
         plan_env = os.environ.get(f"RAZORPAY_PLAN_{plan_code.upper()}", "").strip()
