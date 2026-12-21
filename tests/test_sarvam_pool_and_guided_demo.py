@@ -130,6 +130,8 @@ def test_pool_number_purchase_razorpay_fallback_claims_on_verified_payment() -> 
             return httpx.Response(200, json={"id": "cust_pool_1", "email": "rzp@pool.test"})
         if req.url.path == "/v1/orders":
             return httpx.Response(200, json={"id": "order_pool_549", "amount": 54900, "currency": "INR"})
+        if req.url.path == "/v1/payments/pay_pool_ok":
+            return httpx.Response(200, json={"id": "pay_pool_ok", "order_id": "order_pool_549", "status": "captured", "amount": 54900, "currency": "INR"})
         return httpx.Response(404, json={"error": {"description": "not found"}})
 
     with patch.dict(
