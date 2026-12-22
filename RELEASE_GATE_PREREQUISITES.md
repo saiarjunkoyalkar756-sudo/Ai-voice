@@ -4,13 +4,28 @@
 
 ---
 
-## 1. Pre-Migration Backup (Mandatory)
-Take a logical backup before running any DDL in staging or production:
+## 1. Pre-Migration Backup & Recovery Readiness (Mandatory)
+> **Warning:** Production Supabase (`nxztbipouwesdiewsnkk`) is on the **Free plan** and reports **no managed automatic backups**. Before any future production DDL:
+> 1. Take a logical backup via `pg_dump` (outside this repository, never committed).
+> 2. Verify the dump is readable with `pg_restore --list <file>.dump`.
+> 3. Confirm expected schema and tables appear in the TOC.
+> 4. Store the backup securely outside the repo and document the restore target before running migrations.
+> 5. **Do not** run `pg_dump` against production during staging preparation, and **do not** copy production customer data into staging (use synthetic data only).
+
 ```bash
 pg_dump --format=custom --no-owner --no-privileges \
   --file="voicely_pre_release_$(date +%Y%m%d_%H%M%S).dump" \
-  "$DATABASE_URL"
+  "$STAGING_DATABASE_URL"
+pg_restore --list voicely_pre_release_*.dump | head -n 40
 ```
+
+## 1B. Verification Status Levels
+Clearly distinguish what has and has not been run:
+1. **Static code verification:** COMPLETED (environment loaders, URL/ref extractors, migration guards, SQL files inspected).
+2. **Mocked automated test verification:** COMPLETED (see latest pytest run).
+3. **Read-only staging DB verification (`vusgeqnkjadwbjttkmrn`):** NOT YET PERFORMED (requires password rotation + explicit authorization).
+4. **Staging migration verification:** NOT YET PERFORMED.
+5. **Production release verification (`nxztbipouwesdiewsnkk`):** NOT AUTHORIZED / NOT PERFORMED.
 
 ---
 
@@ -40,7 +55,7 @@ Resolve any duplicate rows before proceeding to Step 3.
 -- UP
 CREATE TABLE IF NOT EXISTS dnc_list (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id UUID NOT NULL,
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   phone TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT 'manual',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -48,10 +63,28 @@ CREATE TABLE IF NOT EXISTS dnc_list (
 );
 CREATE INDEX IF NOT EXISTS idx_dnc_list_org_phone ON dnc_list (org_id, phone);
 ALTER TABLE dnc_list ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dnc_list FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_policy ON dnc_list;
+CREATE POLICY tenant_isolation_policy ON dnc_list
+  FOR ALL
+  USING (
+    current_setting('app.is_superadmin', true) = 'true'
+    OR org_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid
+  )
+  WITH CHECK (
+    current_setting('app.is_superadmin', true) = 'true'
+    OR org_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid
+  );
 
 -- ROLLBACK
+DROP POLICY IF EXISTS tenant_isolation_policy ON dnc_list;
 DROP TABLE IF EXISTS dnc_list;
 ```
+> **Tenant isolation notes:**
+> - Reuses the existing `database/policies/rls_policies.sql` convention (`app.current_org_id` / `app.is_superadmin`). `'dnc_list'` is also added to `database/policies/rls_policies.sql` so future policy reapplies cover it automatically.
+> - Missing/empty `app.current_org_id` evaluates `NULLIF('', '')::uuid` → `NULL`, which **fails closed** (denies access) unless `app.is_superadmin = 'true'`.
+> - Backend service-role connections bypass RLS in Supabase PostgreSQL by default, so application code (`backend/campaigns/__init__.py`) must continue validating and scoping every `dnc_list` query by server-side `org_id`.
+> - `idx_dnc_list_org_phone (org_id, phone)` serves both org-scoped listings (leftmost prefix) and exact DNC lookups.
 
 ### Order 2 — `billing_transactions` unique provider payment ID index
 ```sql
@@ -64,7 +97,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_billing_tx_provider_payment_id
 DROP INDEX IF EXISTS uq_billing_tx_provider_payment_id;
 ```
 
-### Order 3 — `call_logs.config_hash` (fixes `PGRST204` schema cache warnings)
+### Order 3 — `call_logs.config_hash` (nullable; fixes `PGRST204` schema cache warnings)
 ```sql
 -- UP
 ALTER TABLE call_logs ADD COLUMN IF NOT EXISTS config_hash TEXT;
@@ -72,17 +105,26 @@ ALTER TABLE call_logs ADD COLUMN IF NOT EXISTS config_hash TEXT;
 -- ROLLBACK
 ALTER TABLE call_logs DROP COLUMN IF EXISTS config_hash;
 ```
+> Must remain **nullable** so existing `call_logs` rows and legacy writers continue to succeed.
 
 ### Order 4 — `support_tickets` category constraint alignment
 ```sql
--- UP (only if a category CHECK constraint already exists; verify name from Step 2)
+-- UP (only if a category CHECK constraint already exists; verify exact name and existing values from Step 2 first)
+-- Preserves all existing categories ('general','billing','telephony','technical','bug') and adds 'numbers','voices'.
 -- ALTER TABLE support_tickets DROP CONSTRAINT IF EXISTS support_tickets_category_check;
 -- ALTER TABLE support_tickets ADD CONSTRAINT support_tickets_category_check
 --   CHECK (category IN ('general','billing','telephony','technical','bug','numbers','voices'));
 
 -- ROLLBACK
--- Revert to prior constraint definition recorded from Step 2.
+-- Revert to prior constraint definition recorded from Step 2 (ensure no rows use 'numbers' or 'voices' first).
 ```
+
+### Notes on Draft Migration `012` (`provider_health_events`)
+- `provider_health_events` in `database/migrations/drafts/012_voice_platform_tables.up.sql` is intentionally **platform-global** (no `org_id`), and currently has **no application readers/writers**.
+- Before applying draft `012` in any environment, add `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, and a **superadmin-only** policy (`current_setting('app.is_superadmin', true) = 'true'`) so non-superadmin tenants cannot read raw upstream `error_message` details or spoof health rows.
+
+### Legacy Utility Note (`re_voice_memory/migrate.py`)
+- No active callers exist in the repository. It has been updated to use `resolve_supabase_config()` so it cannot silently access production during `staging` or `development`. Recommend keeping it deprecated (or archiving in a later cleanup commit with owner approval).
 
 ---
 

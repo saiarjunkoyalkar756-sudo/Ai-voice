@@ -1,4 +1,4 @@
-import { apiFetch, esc } from "/static/shared/api.js";
+import { apiFetch, esc } from "/static/shared/api.js?v=20261218d";
 
 const LEAD_STATUSES = [
   "new",
@@ -643,10 +643,20 @@ export async function renderAnalyticsWorkspace(contentEl) {
 }
 
 export async function renderIntegrationsWorkspace(contentEl, rerender) {
-  const [{ integrations = [] }, { audit = [] }] = await Promise.all([
-    apiFetch("/api/v2/integrations"),
-    apiFetch("/api/v2/integrations/audit"),
-  ]);
+  let integrations = [];
+  let audit = [];
+  try {
+    const [intRes, audRes] = await Promise.all([
+      apiFetch("/api/v2/integrations"),
+      apiFetch("/api/v2/integrations/audit").catch(() => ({ audit: [] })),
+    ]);
+    integrations = intRes.integrations || [];
+    audit = audRes.audit || [];
+  } catch (err) {
+    contentEl.innerHTML = `<div class="card"><h3>Integrations</h3><p class="muted" style="margin:8px 0">${esc(err.message || "Could not load integrations right now.")}</p><button type="button" class="btn btn-secondary btn-sm" id="integ-retry">Retry</button></div>`;
+    document.getElementById("integ-retry")?.addEventListener("click", () => rerender());
+    return;
+  }
   contentEl.innerHTML = `
     <div id="integ-status" class="muted" style="margin-bottom:10px"></div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px">
@@ -678,6 +688,8 @@ export async function renderIntegrationsWorkspace(contentEl, rerender) {
     if (existing) existing.remove();
     const overlay = document.createElement("div");
     overlay.id = "voicely-integ-modal";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
     overlay.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px";
     overlay.innerHTML = `
       <form id="voicely-integ-form" style="background:#fff;color:#0f172a;border-radius:14px;padding:22px;width:min(440px,96vw);box-shadow:0 24px 60px rgba(0,0,0,.25)">
@@ -693,16 +705,28 @@ export async function renderIntegrationsWorkspace(contentEl, rerender) {
           <button type="submit" class="btn btn-primary btn-sm btn-voicely" id="voicely-integ-save">${isRotate ? "Rotate Key" : "Save & Connect"}</button>
         </div>
       </form>`;
+    const closeModal = () => {
+      document.removeEventListener("keydown", onEsc);
+      overlay.remove();
+    };
+    const onEsc = (ev) => {
+      if (ev.key === "Escape") closeModal();
+    };
+    document.addEventListener("keydown", onEsc);
     document.body.appendChild(overlay);
-    overlay.querySelector("#voicely-integ-cancel")?.addEventListener("click", () => overlay.remove());
-    overlay.addEventListener("click", (ev) => { if (ev.target === overlay) overlay.remove(); });
+    overlay.querySelector("#voicely-integ-cancel")?.addEventListener("click", closeModal);
+    overlay.addEventListener("click", (ev) => { if (ev.target === overlay) closeModal(); });
     overlay.querySelector("#voicely-integ-form")?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const errEl = overlay.querySelector("#voicely-integ-err");
       const saveBtn = overlay.querySelector("#voicely-integ-save");
+      const origLabel = saveBtn ? saveBtn.textContent : "";
       const apiKey = String(overlay.querySelector("#voicely-integ-key")?.value || "").trim();
       if (!apiKey) return;
-      if (saveBtn) saveBtn.disabled = true;
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Saving…";
+      }
       if (errEl) errEl.textContent = "";
       try {
         const endpoint = isRotate
@@ -712,11 +736,14 @@ export async function renderIntegrationsWorkspace(contentEl, rerender) {
           method: isRotate ? "POST" : "PUT",
           body: JSON.stringify({ credentials: { api_key: apiKey }, config: {} }),
         });
-        overlay.remove();
+        closeModal();
         await rerender();
       } catch (err) {
         if (errEl) errEl.textContent = err.message || "Failed to save integration credentials.";
-        if (saveBtn) saveBtn.disabled = false;
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = origLabel;
+        }
       }
     });
     overlay.querySelector("#voicely-integ-key")?.focus();
@@ -751,8 +778,20 @@ export async function renderIntegrationsWorkspace(contentEl, rerender) {
 }
 
 export async function renderTeamWorkspace(contentEl, me, rerender) {
-  const orgId = me.org_id || "";
-  const { members = [] } = await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members`);
+  const orgId = String(me?.org_id || "").trim();
+  if (!orgId) {
+    contentEl.innerHTML = `<div class="card"><h3>Team Management</h3><p class="muted" style="margin:8px 0">Select a workspace to manage team members.</p></div>`;
+    return;
+  }
+  let members = [];
+  try {
+    const res = await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members`);
+    members = res.members || [];
+  } catch (err) {
+    contentEl.innerHTML = `<div class="card"><h3>Team Management</h3><p class="muted" style="margin:8px 0">${esc(err.message || "Unable to load team members right now.")}</p><button type="button" class="btn btn-secondary btn-sm" id="team-retry">Retry</button></div>`;
+    document.getElementById("team-retry")?.addEventListener("click", () => rerender());
+    return;
+  }
   const roles = ["owner", "admin", "member", "viewer"];
   contentEl.innerHTML = `
     <form id="invite-member-form" class="card">
@@ -800,18 +839,32 @@ export async function renderTeamWorkspace(contentEl, me, rerender) {
   });
   contentEl.querySelectorAll("[data-member-role]").forEach((sel) => {
     sel.addEventListener("change", async () => {
-      await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members/${sel.dataset.memberRole}`, {
-        method: "PATCH",
-        body: JSON.stringify({ role: sel.value }),
-      });
-      await rerender();
+      const msg = document.getElementById("team-msg");
+      sel.disabled = true;
+      try {
+        await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(sel.dataset.memberRole)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ role: sel.value }),
+        });
+        await rerender();
+      } catch (err) {
+        if (msg) msg.textContent = err.message || "Failed to update member role.";
+        sel.disabled = false;
+      }
     });
   });
   contentEl.querySelectorAll("[data-remove-member]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!confirm("Remove this member from the workspace?")) return;
-      await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members/${btn.dataset.removeMember}`, { method: "DELETE" });
-      await rerender();
+      const msg = document.getElementById("team-msg");
+      btn.disabled = true;
+      try {
+        await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(btn.dataset.removeMember)}`, { method: "DELETE" });
+        await rerender();
+      } catch (err) {
+        if (msg) msg.textContent = err.message || "Failed to remove team member.";
+        btn.disabled = false;
+      }
     });
   });
 }

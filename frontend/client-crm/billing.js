@@ -1,4 +1,4 @@
-import { apiFetch, esc } from "/static/shared/api.js";
+import { apiFetch, esc } from "/static/shared/api.js?v=20261218d";
 
 function sym(cur) {
   return String(cur || "INR").toUpperCase() === "USD" ? "$" : "₹";

@@ -452,9 +452,10 @@ export async function renderAiAgentStudio(containerEl, opts = {}) {
       try {
         const res = await apiFetch("/api/v2/agents/voices/preview", {
           method: "POST",
+          timeoutMs: 30000,
           body: JSON.stringify({
-            provider: lv.tts_provider || "sarvam",
-            voice_id: lv.tts_voice_id || "kavya",
+            provider: lv.tts_provider || "cartesia",
+            voice_id: lv.tts_voice_id || "",
             language: lv.primary_language || "en-IN",
             text: (state.config?.greeting_message || "Hello from Voicely!").slice(0, 200),
           }),
@@ -499,6 +500,7 @@ export async function renderAiAgentStudio(containerEl, opts = {}) {
       try {
         const res = await apiFetch(`/api/v2/agents/builder/drafts/${encodeURIComponent(state.draftId)}/publish`, {
           method: "POST",
+          timeoutMs: 30000,
           body: JSON.stringify({ mode: "draft" }),
         });
         state.busyMessage = "";
@@ -518,6 +520,7 @@ export async function renderAiAgentStudio(containerEl, opts = {}) {
       try {
         const res = await apiFetch(`/api/v2/agents/builder/drafts/${encodeURIComponent(state.draftId)}/publish`, {
           method: "POST",
+          timeoutMs: 30000,
           body: JSON.stringify({ mode: "published" }),
         });
         state.publishedAgent = res.agent;

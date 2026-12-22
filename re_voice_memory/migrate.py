@@ -21,8 +21,9 @@ async def run_migration(limit: int = 500, dry_run: bool = False) -> dict:
     Query Supabase call_logs, backfill into RE memory.
     Returns migration report dict.
     """
-    supabase_url = os.environ.get("SUPABASE_URL", "")
-    supabase_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "") or os.environ.get("SUPABASE_KEY", "")
+    from backend.supabase_store import resolve_supabase_config
+
+    supabase_url, supabase_key, _ = resolve_supabase_config()
 
     report = {
         "processed": 0,

@@ -2,7 +2,29 @@
 from __future__ import annotations
 
 import base64
+import logging
+import threading
+import time
 from typing import Any, Optional
+
+logger = logging.getLogger("voicely.voice_studio")
+
+_VOICES_CACHE_TTL_SEC = 300.0
+_voices_cache_lock = threading.Lock()
+_voices_cache: dict[str, tuple[float, list[dict]]] = {}
+
+
+def _cached_list_voices(prov: Any, prov_name: str) -> list[dict]:
+    now = time.monotonic()
+    with _voices_cache_lock:
+        hit = _voices_cache.get(prov_name)
+        if hit and now < hit[0]:
+            return hit[1]
+    items = list(prov.list_voices() or [])
+    if items:
+        with _voices_cache_lock:
+            _voices_cache[prov_name] = (now + _VOICES_CACHE_TTL_SEC, items)
+    return items
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
@@ -113,7 +135,7 @@ async def list_voices(
         prov = get_tts_provider(provider)
         if prov is None:
             raise HTTPException(status_code=404, detail="Provider not available")
-        filtered = sorted(_filter_items(prov.list_voices(), provider), key=_sort_key)
+        filtered = sorted(_filter_items(_cached_list_voices(prov, provider), provider), key=_sort_key)
         return {"provider": provider, "voices": filtered}
 
     result = {}
@@ -121,7 +143,7 @@ async def list_voices(
     for p in get_available_tts_providers():
         prov = get_tts_provider(p)
         if prov:
-            filtered = sorted(_filter_items(prov.list_voices(), p), key=_sort_key)
+            filtered = sorted(_filter_items(_cached_list_voices(prov, p), p), key=_sort_key)
             result[p] = filtered
             unified.extend(filtered)
     unified.sort(key=_sort_key)
@@ -142,15 +164,35 @@ async def preview_voice(body: PreviewBody, ctx: AuthContext = Depends(require_or
         raise HTTPException(status_code=404, detail="No TTS provider available")
     try:
         audio = prov.generate(body.text, voice=body.voice, language=body.language)
-        audio_mime = "audio/wav" if audio[:4] == b"RIFF" else "audio/mpeg"
-        return {
-            "provider": resolved_name,
-            "audio_base64": base64.b64encode(audio).decode() if audio else "",
-            "audio_mime": audio_mime,
-            "status": "ok" if audio else "no_audio",
-        }
     except Exception as exc:
-        raise HTTPException(status_code=500, detail="Voice preview generation failed") from exc
+        msg_low = str(exc).lower()
+        logger.warning("Voice preview failed (provider=%s): %s", resolved_name, exc)
+        if any(tok in msg_low for tok in ("402", "insufficient", "credit", "quota", "payment required")):
+            raise HTTPException(
+                status_code=503,
+                detail="Voice preview provider credits are exhausted. Please try another voice or contact support.",
+            ) from exc
+        if any(tok in msg_low for tok in ("401", "403", "unauthorized", "invalid api key", "forbidden")):
+            raise HTTPException(
+                status_code=503,
+                detail="Voice preview provider authentication failed. Please contact support.",
+            ) from exc
+        raise HTTPException(status_code=502, detail="Voice preview generation failed. Please try another voice.") from exc
+
+    if not audio:
+        logger.warning("Voice preview returned empty audio (provider=%s, voice=%s)", resolved_name, body.voice)
+        raise HTTPException(
+            status_code=502,
+            detail="Voice preview returned no audio. Please try another voice.",
+        )
+
+    audio_mime = "audio/wav" if audio[:4] == b"RIFF" else "audio/mpeg"
+    return {
+        "provider": resolved_name,
+        "audio_base64": base64.b64encode(audio).decode(),
+        "audio_mime": audio_mime,
+        "status": "ok",
+    }
 
 
 @router.get("/library")
@@ -228,6 +270,7 @@ async def clone_voice_upload(
     language: str = Form("te-IN"),
     description: str = Form(""),
     remove_background_noise: bool = Form(True),
+    provider: Optional[str] = Form(None),
     file: UploadFile = File(...),
 ):
     if not ctx.org_id:
@@ -259,24 +302,49 @@ async def clone_voice_upload(
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Uploaded audio file is empty")
 
-    prov = get_tts_provider("elevenlabs")
-    if prov is None or not hasattr(prov, "clone_voice"):
-        raise HTTPException(status_code=503, detail="Voice cloning engine is not configured")
-    try:
-        cloned = prov.clone_voice(
-            name=name.strip(),
-            audio_bytes=audio_bytes,
-            filename=filename,
-            description=description.strip(),
-            remove_background_noise=remove_background_noise,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail="Voice cloning provider error") from exc
+    candidate_names = [provider.strip().lower()] if provider else ["fish_audio", "cartesia", "elevenlabs"]
+    cloned = None
+    used_provider = ""
+    last_exc: Exception | None = None
+    for pname in candidate_names:
+        prov = get_tts_provider(pname)
+        if prov is None or not hasattr(prov, "clone_voice"):
+            continue
+        try:
+            kwargs: dict[str, Any] = {
+                "name": name.strip(),
+                "audio_bytes": audio_bytes,
+                "filename": filename,
+                "description": description.strip(),
+                "remove_background_noise": remove_background_noise,
+            }
+            if pname == "cartesia":
+                kwargs["language"] = language
+            cloned = prov.clone_voice(**kwargs)
+            used_provider = pname
+            break
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Voice cloning failed (provider=%s, org_id=%s): %s", pname, ctx.org_id, exc)
+            continue
+
+    if cloned is None:
+        if last_exc is None:
+            raise HTTPException(status_code=503, detail="Voice cloning engine is not configured")
+        msg_low = str(last_exc).lower()
+        if any(tok in msg_low for tok in ("can_not_use_instant_voice_cloning", "402", "subscription", "paid_plan", "upgrade")):
+            raise HTTPException(
+                status_code=402,
+                detail="Voice cloning is not enabled on the current voice provider plan (requires Instant Voice Cloning entitlement).",
+            ) from last_exc
+        if any(tok in msg_low for tok in ("401", "403", "unauthorized", "invalid api key")):
+            raise HTTPException(status_code=503, detail="Voice cloning provider authentication failed.") from last_exc
+        raise HTTPException(status_code=502, detail="Voice cloning provider error. Please check your audio sample and try again.") from last_exc
 
     profile = create_profile(
         org_id=ctx.org_id,
         name=name.strip(),
-        provider="elevenlabs",
+        provider=used_provider,
         provider_voice_id=cloned["voice_id"],
         voice_type="cloned",
         language=language,
@@ -288,7 +356,7 @@ async def clone_voice_upload(
         "clone_created",
         ctx.email,
         voice_profile_id=profile["id"],
-        details={"provider_voice_id": cloned["voice_id"], "language": language},
+        details={"provider": used_provider, "provider_voice_id": cloned["voice_id"], "language": language},
     )
     return {"profile": profile}
 
@@ -317,6 +385,24 @@ async def assign_voice(body: AssignBody, ctx: AuthContext = Depends(require_org_
     ok = assign_voice_to_agent(ctx.org_id, body.agent_id, body.voice_profile_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Voice profile not found or revoked")
+
+    # Sync the assigned voice profile's provider and voice ID onto the agent record
+    # so the LiveKit runtime actually speaks using the selected/cloned voice.
+    prof = get_profile(ctx.org_id, body.voice_profile_id)
+    if agent is not None and prof and prof.get("provider_voice_id"):
+        try:
+            from agents_db import update_agent_row
+
+            await update_agent_row(
+                body.agent_id,
+                {
+                    "tts_provider": prof.get("provider") or "cartesia",
+                    "tts_voice_id": str(prof["provider_voice_id"]),
+                },
+            )
+        except Exception as exc:
+            logger.warning("Failed to sync assigned voice onto agent %s: %s", body.agent_id, exc)
+
     return {"status": "assigned", "agent_id": body.agent_id, "voice_profile_id": body.voice_profile_id}
 
 

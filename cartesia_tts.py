@@ -62,6 +62,15 @@ _VOICE_ALIASES = {
     voice["alias"]: voice["id"] for voice in _CARTESIA_VOICES
 }
 _VOICE_ALIASES["cartesia-default"] = DEFAULT_CARTESIA_VOICE_ID
+# Map common Indian female/male names onto genuine Cartesia Telugu voices so
+# selecting Kavya/Kavitha/Priya/Ritu never silently falls back to a male voice.
+_VOICE_ALIASES["kavya"] = RAMYA_VOICE_ID
+_VOICE_ALIASES["kavitha"] = RAMYA_VOICE_ID
+_VOICE_ALIASES["priya"] = RAMYA_VOICE_ID
+_VOICE_ALIASES["ritu"] = RAMYA_VOICE_ID
+_VOICE_ALIASES["mani"] = VIKRAM_VOICE_ID
+_VOICE_ALIASES["gokul"] = VIKRAM_VOICE_ID
+_VOICE_ALIASES["vijay"] = VIKRAM_VOICE_ID
 
 _UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",

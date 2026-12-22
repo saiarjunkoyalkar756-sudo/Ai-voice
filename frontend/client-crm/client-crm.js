@@ -1595,18 +1595,24 @@ async function renderVoiceStudio() {
   const playVoicePreview = async (prov, vid, langCode) => {
     if (statusBox) statusBox.textContent = "Generating voice preview…";
     const text = previewTextInput?.value || sampleTexts[langCode] || "Hello! Welcome to Voicely AI.";
-    const res = await apiFetch("/api/v2/voice-studio/preview", {
-      method: "POST",
-      body: JSON.stringify({ provider: prov, voice: vid, text, language: langCode || "te-IN" }),
-    });
-    if (res.audio_base64) {
-      const audio = document.getElementById("vs-crm-audio");
-      audio.src = `data:${res.audio_mime || "audio/mpeg"};base64,${res.audio_base64}`;
-      audio.hidden = false;
-      audio.play().catch(() => {});
-      if (statusBox) statusBox.textContent = "Playing voice preview.";
-    } else if (statusBox) {
-      statusBox.textContent = `Preview unavailable (${res.status || "no_audio"}).`;
+    try {
+      const res = await apiFetch("/api/v2/voice-studio/preview", {
+        method: "POST",
+        body: JSON.stringify({ provider: prov, voice: vid, text, language: langCode || "te-IN" }),
+      });
+      if (res.audio_base64) {
+        const audio = document.getElementById("vs-crm-audio");
+        if (audio) {
+          audio.src = `data:${res.audio_mime || "audio/mpeg"};base64,${res.audio_base64}`;
+          audio.hidden = false;
+          audio.play().catch(() => {});
+        }
+        if (statusBox) statusBox.textContent = "Playing voice preview.";
+      } else if (statusBox) {
+        statusBox.textContent = `Preview unavailable (${res.status || "no_audio"}).`;
+      }
+    } catch (err) {
+      if (statusBox) statusBox.textContent = err?.message || "Voice preview is unavailable right now. Please try another voice.";
     }
   };
 

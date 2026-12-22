@@ -146,7 +146,9 @@ class BillingStore:
             return None
         if not get_saas_supabase():
             return None
-        dsn = os.environ.get("DATABASE_URL", "").strip()
+        from backend.supabase_store import resolve_database_dsn
+
+        dsn = resolve_database_dsn()
         if not dsn:
             return None
         if time.monotonic() < _PG_COOLDOWN_UNTIL:

@@ -40,8 +40,15 @@ def _connect(dsn: str):
     return psycopg2.connect(dsn)
 
 
+def _guard_migration_target(dsn: str) -> None:
+    from backend.supabase_store import assert_safe_for_migrations
+
+    assert_safe_for_migrations(database_url=dsn)
+
+
 def apply_up(dsn: str, target_steps: int | None = None, apply_rls: bool = True) -> list[str]:
     """Apply pending up migrations and optionally apply RLS policies."""
+    _guard_migration_target(dsn)
     migrations = discover_migrations()
     applied_now: list[str] = []
     with _connect(dsn) as conn:
@@ -76,6 +83,7 @@ def apply_up(dsn: str, target_steps: int | None = None, apply_rls: bool = True) 
 
 def apply_down(dsn: str, steps: int = 1) -> list[str]:
     """Roll back the last N applied migrations in reverse order."""
+    _guard_migration_target(dsn)
     migrations = {ver: down for ver, _, down in discover_migrations()}
     rolled_back: list[str] = []
     with _connect(dsn) as conn:
@@ -100,7 +108,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Voicely database migration runner")
     parser.add_argument("action", choices=["list", "up", "down"])
     parser.add_argument("--steps", type=int, default=1)
-    parser.add_argument("--dsn", default=os.environ.get("DATABASE_URL", ""))
+    env_name = os.environ.get("ENVIRONMENT", "").strip().lower()
+    default_dsn = os.environ.get("STAGING_DATABASE_URL", "") if env_name == "staging" else os.environ.get("DATABASE_URL", "")
+    parser.add_argument("--dsn", default=default_dsn)
     args = parser.parse_args()
 
     if args.action == "list":
@@ -108,7 +118,8 @@ def main() -> None:
             print(f"{ver}: up={up.name}, down={dn.name}")
         return
     if not args.dsn:
-        raise SystemExit("DATABASE_URL or --dsn is required for up/down")
+        var_name = "STAGING_DATABASE_URL" if env_name == "staging" else "DATABASE_URL"
+        raise SystemExit(f"{var_name} or --dsn is required for up/down")
     if args.action == "up":
         res = apply_up(args.dsn, target_steps=args.steps if args.steps > 1 else None)
         print("APPLIED:", res)

@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 import threading
 import uuid
 from typing import Any, Literal
+
+logger = logging.getLogger("voicely.support")
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
@@ -59,8 +62,9 @@ class SupportStore:
                     rec = {**rec, **found[0]}
             except Exception as exc:
                 import os
+                logger.exception("Support ticket insert failed (ticket_id=%s): %s", rec["id"], exc)
                 if os.environ.get("ENVIRONMENT", "").strip().lower() in {"prod", "production"}:
-                    raise RuntimeError("Support ticket persistence failed") from exc
+                    raise RuntimeError("Support ticket could not be saved right now. Please try again in a moment.") from exc
         with self._lock:
             self._tickets[rec["id"]] = rec
         return dict(rec)
@@ -175,28 +179,32 @@ def _notify_support_email(ticket: dict[str, Any]) -> None:
     import os
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return
-    try:
-        import email_service
 
-        notify_to = (
-            os.environ.get("SUPPORT_NOTIFY_EMAIL")
-            or os.environ.get("CONTACT_NOTIFY_EMAIL")
-            or os.environ.get("ADMIN_EMAIL")
-            or "sales@voicelyai.in"
-        ).strip()
-        subj = f"[Voicely Support Ticket] {ticket.get('subject', 'New Ticket')} ({ticket.get('priority', 'normal')})"
-        body_txt = (
-            f"New Voicely Support Ticket\n"
-            f"Ticket ID: {ticket.get('id', '-')}\n"
-            f"From: {ticket.get('email', '-')}\n"
-            f"Category: {ticket.get('category', 'general')}\n"
-            f"Priority: {ticket.get('priority', 'normal')}\n"
-            f"Subject: {ticket.get('subject', '-')}\n\n"
-            f"{ticket.get('description', '')}\n"
-        )
-        email_service.send_email(notify_to, subj, body_txt)
-    except Exception:
-        pass
+    def _send() -> None:
+        try:
+            import email_service
+
+            notify_to = (
+                os.environ.get("SUPPORT_NOTIFY_EMAIL")
+                or os.environ.get("CONTACT_NOTIFY_EMAIL")
+                or os.environ.get("ADMIN_EMAIL")
+                or "sales@voicelyai.in"
+            ).strip()
+            subj = f"[Voicely Support Ticket] {ticket.get('subject', 'New Ticket')} ({ticket.get('priority', 'normal')})"
+            body_txt = (
+                f"New Voicely Support Ticket\n"
+                f"Ticket ID: {ticket.get('id', '-')}\n"
+                f"From: {ticket.get('email', '-')}\n"
+                f"Category: {ticket.get('category', 'general')}\n"
+                f"Priority: {ticket.get('priority', 'normal')}\n"
+                f"Subject: {ticket.get('subject', '-')}\n\n"
+                f"{ticket.get('description', '')}\n"
+            )
+            email_service.send_email(notify_to, subj, body_txt)
+        except Exception as exc:
+            logger.warning("Support notification email failed (ticket_id=%s): %s", ticket.get("id"), exc)
+
+    threading.Thread(target=_send, name="voicely-support-email", daemon=True).start()
 
 
 @router.post("/tickets", status_code=201)

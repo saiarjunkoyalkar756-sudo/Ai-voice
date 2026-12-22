@@ -52,6 +52,12 @@ class ElevenLabsTTSProvider(BaseTTSProvider):
                     desc_word = str(labels.get("descriptive") or "Natural").replace("_", " ").title()
                     gender = str(labels.get("gender") or "neutral").lower()
                     accent = str(labels.get("accent") or "global").title()
+                    raw_lang = str(labels.get("language") or "en").strip().lower().split("-")[0]
+                    lang_map = {"te": "te-IN", "hi": "hi-IN", "ta": "ta-IN", "kn": "kn-IN", "ml": "ml-IN", "mr": "mr-IN", "en": "en-IN"}
+                    primary_lang = lang_map.get(raw_lang, "en-IN")
+                    # Only advertise languages the voice is actually tagged for — do not
+                    # falsely list English premade voices under Telugu/Hindi/Tamil.
+                    also_speaks = [primary_lang] if primary_lang != "en-IN" else ["en-IN", "en-US"]
                     is_conv = use_case in ("conversational", "informative_educational", "entertainment_tv")
                     out.append({
                         "voice_id": v.get("voice_id"),
@@ -59,14 +65,14 @@ class ElevenLabsTTSProvider(BaseTTSProvider):
                         "code": f"P{idx + 1:02d}",
                         "name": short_name,
                         "display_name": f"{short_name} · {desc_word}",
-                        "language": "en-IN",
-                        "also_speaks": ["en-IN", "hi-IN", "te-IN", "ta-IN"],
+                        "language": primary_lang,
+                        "also_speaks": also_speaks,
                         "gender": gender,
                         "mood": desc_word,
                         "tier": "premium",
                         "recommended": is_conv and idx < 8,
-                        "badge": "Voicely Special" if is_conv and idx < 6 else "",
-                        "description": f"{accent} · {desc_word} · Multilingual",
+                        "badge": "Best for " + {"te-IN": "Telugu", "hi-IN": "Hindi", "ta-IN": "Tamil", "kn-IN": "Kannada", "en-IN": "English"}.get(primary_lang, "English") if is_conv and idx < 6 else "",
+                        "description": f"{accent} · {desc_word}",
                     })
                 return out
         except Exception:
@@ -92,7 +98,17 @@ class ElevenLabsTTSProvider(BaseTTSProvider):
             "description": (description or f"Voicely cloned voice: {name}")[:500],
             "remove_background_noise": "true" if remove_background_noise else "false",
         }
-        files = [("files", (filename or "sample.mp3", audio_bytes, "audio/mpeg"))]
+        fname = filename or "sample.mp3"
+        ext = ("." + fname.rsplit(".", 1)[-1].lower()) if "." in fname else ".mp3"
+        mime_map = {
+            ".mp3": "audio/mpeg",
+            ".wav": "audio/wav",
+            ".m4a": "audio/mp4",
+            ".ogg": "audio/ogg",
+            ".webm": "audio/webm",
+        }
+        mime = mime_map.get(ext, "audio/mpeg")
+        files = [("files", (fname, audio_bytes, mime))]
         with httpx.Client(timeout=60.0) as client:
             resp = client.post(url, headers=headers, data=data, files=files)
             if resp.status_code >= 400:

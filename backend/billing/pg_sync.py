@@ -10,7 +10,7 @@ import uuid
 from typing import Any
 
 from backend.billing.models import quantize_money, to_decimal
-from backend.supabase_store import get_saas_supabase
+from backend.supabase_store import get_saas_supabase, resolve_database_dsn
 
 logger = logging.getLogger("voicely.billing.pg_sync")
 _PG_COOLDOWN_UNTIL = 0.0
@@ -19,7 +19,7 @@ _PG_COOLDOWN_UNTIL = 0.0
 def pg_dsn() -> str | None:
     if not get_saas_supabase():
         return None
-    dsn = os.environ.get("DATABASE_URL", "").strip()
+    dsn = resolve_database_dsn()
     return dsn or None
 
 

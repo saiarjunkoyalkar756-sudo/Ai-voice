@@ -5,12 +5,13 @@ from functools import lru_cache
 
 @lru_cache(maxsize=1)
 def get_secrets() -> dict:
+    env_name = (os.environ.get("ENVIRONMENT") or "development").strip().lower()
+    storage_backend = (os.environ.get("SAAS_STORAGE_BACKEND") or "memory").strip().lower()
+
     required = [
         "LIVEKIT_URL",
         "LIVEKIT_API_KEY",
         "LIVEKIT_API_SECRET",
-        "SUPABASE_URL",
-        "SUPABASE_KEY",
     ]
     secrets = {}
     missing = []
@@ -19,6 +20,26 @@ def get_secrets() -> dict:
         if not val:
             missing.append(key)
         secrets[key.lower()] = val
+
+    if env_name == "staging":
+        stg_url = os.environ.get("STAGING_SUPABASE_URL") or ""
+        stg_key = os.environ.get("STAGING_SUPABASE_SERVICE_ROLE_KEY") or ""
+        if not stg_url:
+            missing.append("STAGING_SUPABASE_URL")
+        if not stg_key:
+            missing.append("STAGING_SUPABASE_SERVICE_ROLE_KEY")
+        secrets["supabase_url"] = stg_url
+        secrets["supabase_key"] = stg_key
+    elif env_name == "development" and storage_backend == "memory":
+        secrets["supabase_url"] = os.environ.get("SUPABASE_URL") or ""
+        secrets["supabase_key"] = os.environ.get("SUPABASE_KEY") or ""
+    else:
+        for key in ("SUPABASE_URL", "SUPABASE_KEY"):
+            val = os.environ.get(key)
+            if not val:
+                missing.append(key)
+            secrets[key.lower()] = val
+
     if missing:
         raise RuntimeError(
             f"Missing required environment variables: {', '.join(missing)}"

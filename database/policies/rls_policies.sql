@@ -20,6 +20,7 @@ BEGIN
         'active_calls',
         'outbound_campaigns',
         'campaign_contacts',
+        'dnc_list',
         'leads',
         'lead_actions',
         'lead_property_signals',

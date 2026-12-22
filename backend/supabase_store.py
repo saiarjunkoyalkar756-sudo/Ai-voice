@@ -8,13 +8,242 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 from functools import lru_cache
 from typing import Any
+from urllib.parse import urlparse
 
 from supabase import Client, create_client
 
 logger = logging.getLogger("voicely.saas-storage")
+
+KNOWN_PRODUCTION_PROJECT_REFS: frozenset[str] = frozenset({"nxztbipouwesdiewsnkk"})
+_PROJECT_REF_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+_POOLER_HOST_RE = re.compile(r"^aws-\d+-[a-z0-9-]+\.pooler\.supabase\.com$")
+_ROLE_RE = re.compile(r"^[a-z0-9_]+$")
+
+
+def extract_supabase_project_ref(url: str | None) -> str:
+    """Extract the Supabase project ref from https://<ref>.supabase.co URLs."""
+    raw = (url or "").strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        return ""
+    try:
+        parsed = urlparse(raw)
+        if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+            return ""
+        host = parsed.hostname.strip().lower()
+    except Exception:
+        return ""
+    parts = host.split(".")
+    if len(parts) == 3 and parts[1] == "supabase" and parts[2] == "co":
+        ref = parts[0]
+        if _PROJECT_REF_RE.match(ref):
+            return ref
+    return ""
+
+
+def _production_refs(env: dict[str, str] | None = None) -> set[str]:
+    src = env if env is not None else os.environ
+    refs = set(KNOWN_PRODUCTION_PROJECT_REFS)
+    extra = (src.get("PRODUCTION_SUPABASE_PROJECT_REF") or "").strip().lower()
+    if extra:
+        refs.add(extra)
+    return refs
+
+
+def resolve_supabase_config(env: dict[str, str] | None = None) -> tuple[str, str, str]:
+    """Resolve (url, service_role_key, environment) with strict environment separation.
+
+    - staging: requires STAGING_SUPABASE_URL + STAGING_SUPABASE_SERVICE_ROLE_KEY.
+      NEVER falls back to production SUPABASE_* variables. Rejects known prod refs.
+    - development: when SAAS_STORAGE_BACKEND=supabase, refuses known prod refs
+      unless ALLOW_PROD_SUPABASE_IN_DEV=true is explicitly set.
+    - production: reads SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (fallback SUPABASE_KEY).
+    """
+    src = env if env is not None else os.environ
+    environment = (src.get("ENVIRONMENT") or "development").strip().lower()
+    prod_refs = _production_refs(src)
+
+    if environment == "staging":
+        url = (src.get("STAGING_SUPABASE_URL") or "").strip()
+        key = (src.get("STAGING_SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+        if not url or not key:
+            raise RuntimeError(
+                "Staging requires STAGING_SUPABASE_URL and STAGING_SUPABASE_SERVICE_ROLE_KEY; "
+                "refusing to fall back to production SUPABASE_* credentials."
+            )
+        ref = extract_supabase_project_ref(url)
+        if not ref:
+            raise RuntimeError(
+                "Invalid or unsupported STAGING_SUPABASE_URL (expected https://<ref>.supabase.co); aborting."
+            )
+        if ref in prod_refs:
+            raise RuntimeError(
+                f"Staging URL points to production Supabase project '{ref}'; aborting."
+            )
+        return url, key, "staging"
+
+    url = (src.get("SUPABASE_URL") or "").strip()
+    key = (src.get("SUPABASE_SERVICE_ROLE_KEY") or src.get("SUPABASE_KEY") or "").strip()
+    if environment == "development":
+        ref = extract_supabase_project_ref(url)
+        allow_prod = (src.get("ALLOW_PROD_SUPABASE_IN_DEV") or "").strip().lower() in {"1", "true", "yes"}
+        if ref and ref in prod_refs and not allow_prod:
+            if (src.get("SAAS_STORAGE_BACKEND") or "memory").strip().lower() == "supabase":
+                raise RuntimeError(
+                    f"Local development refuses to use production Supabase project '{ref}'. "
+                    "Set SAAS_STORAGE_BACKEND=memory or configure a separate staging project."
+                )
+            # In memory mode, never return production credentials to admin-client mirroring either.
+            return "", "", "development"
+    return url, key, environment
+
+
+def extract_database_project_ref(db_url: str | None) -> str:
+    """Extract Supabase project ref from direct DB host (db.<ref>.supabase.co) or pooler user (<role>.<ref>).
+
+    Returns empty string for malformed URLs, unexpected hosts, missing usernames,
+    non-postgres schemes, unsupported ports/database names, or ambiguous project identities.
+    """
+    raw = (db_url or "").strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        return ""
+    try:
+        u = urlparse(raw)
+        port = u.port  # raises ValueError on invalid port
+        scheme = (u.scheme or "").strip().lower()
+        host = (u.hostname or "").strip().lower()
+        user = (u.username or "").strip().lower()
+        path = (u.path or "").strip()
+    except Exception:
+        return ""
+    if scheme not in {"postgresql", "postgres"} or not host or not user:
+        return ""
+    if port not in (None, 5432, 6543):
+        return ""
+    if path not in ("", "/", "/postgres"):
+        return ""
+
+    # Direct connection: postgresql://postgres:<pw>@db.<ref>.supabase.co:5432/postgres
+    host_parts = host.split(".")
+    if len(host_parts) == 4 and host_parts[0] == "db" and host_parts[2] == "supabase" and host_parts[3] == "co":
+        ref = host_parts[1]
+        if not _PROJECT_REF_RE.match(ref):
+            return ""
+        # Reject ambiguous identity if username embeds a conflicting ref
+        if "." in user:
+            u_parts = user.split(".")
+            if len(u_parts) != 2 or not _ROLE_RE.match(u_parts[0]) or u_parts[1] != ref:
+                return ""
+        return ref
+
+    # Session / transaction pooler: postgresql://<role>.<ref>:<pw>@aws-0-<region>.pooler.supabase.com:(5432|6543)/postgres
+    if _POOLER_HOST_RE.match(host):
+        u_parts = user.split(".")
+        if len(u_parts) != 2:
+            return ""
+        role, ref = u_parts
+        if not _ROLE_RE.match(role) or not _PROJECT_REF_RE.match(ref):
+            return ""
+        return ref
+
+    return ""
+
+
+def resolve_database_dsn(env: dict[str, str] | None = None) -> str:
+    """Resolve the environment-appropriate PostgreSQL DSN with strict isolation.
+
+    - staging: reads ONLY STAGING_DATABASE_URL (never falls back to DATABASE_URL) and
+      validates it against STAGING_SUPABASE_URL and known production refs when set.
+    - development: refuses known production refs unless ALLOW_PROD_SUPABASE_IN_DEV=true.
+    - production: reads DATABASE_URL.
+    """
+    src = env if env is not None else os.environ
+    environment = (src.get("ENVIRONMENT") or "development").strip().lower()
+    prod_refs = _production_refs(src)
+
+    if environment == "staging":
+        dsn = (src.get("STAGING_DATABASE_URL") or "").strip()
+        if not dsn:
+            return ""
+        assert_safe_for_migrations(env=src, database_url=dsn)
+        return dsn
+
+    dsn = (src.get("DATABASE_URL") or "").strip()
+    if not dsn:
+        return ""
+    if environment == "development":
+        allow_prod = (src.get("ALLOW_PROD_SUPABASE_IN_DEV") or "").strip().lower() in {"1", "true", "yes"}
+        ref = extract_database_project_ref(dsn)
+        if not allow_prod and (
+            (ref and ref in prod_refs) or any(pref and pref in dsn.lower() for pref in prod_refs)
+        ):
+            raise RuntimeError(
+                "Local development refuses to connect to a production DATABASE_URL. "
+                "Set SAAS_STORAGE_BACKEND=memory or configure a separate staging database."
+            )
+    return dsn
+
+
+def assert_safe_for_migrations(
+    *,
+    env: dict[str, str] | None = None,
+    target_url: str | None = None,
+    database_url: str | None = None,
+) -> dict[str, str]:
+    """Fail-closed guard preventing migrations against production or mismatched/unverified targets."""
+    src = env if env is not None else os.environ
+    environment = (src.get("ENVIRONMENT") or "").strip().lower()
+    if environment != "staging":
+        raise RuntimeError(
+            f"Refusing to run staging migrations when ENVIRONMENT='{environment or '<unset>'}'; "
+            "must be explicitly 'staging'."
+        )
+    prod_refs = _production_refs(src)
+    url = (target_url if target_url is not None else (src.get("STAGING_SUPABASE_URL") or "")).strip()
+    db_url = (database_url if database_url is not None else (src.get("STAGING_DATABASE_URL") or "")).strip()
+
+    # Check raw values against known production refs first so any prod reference fails loudly.
+    for pref in prod_refs:
+        if pref and pref in url.lower():
+            raise RuntimeError(f"Target Supabase project '{pref}' is a known production project; aborting migration.")
+        if pref and pref in db_url.lower():
+            raise RuntimeError(f"Target database URL references production project '{pref}'; aborting migration.")
+
+    if not url and not db_url:
+        raise RuntimeError(
+            "Missing STAGING_SUPABASE_URL and STAGING_DATABASE_URL; refusing to run migrations."
+        )
+    if not url:
+        raise RuntimeError("Missing STAGING_SUPABASE_URL; refusing to run migrations.")
+    if not db_url:
+        raise RuntimeError("Missing STAGING_DATABASE_URL; refusing to run migrations.")
+
+    url_ref = extract_supabase_project_ref(url)
+    if not url_ref:
+        raise RuntimeError(
+            "Invalid or unsupported STAGING_SUPABASE_URL (expected https://<ref>.supabase.co); aborting migration."
+        )
+    if url_ref in prod_refs:
+        raise RuntimeError(f"Target Supabase project '{url_ref}' is a known production project; aborting migration.")
+
+    db_ref = extract_database_project_ref(db_url)
+    if not db_ref:
+        raise RuntimeError(
+            "Invalid, unexpected, or ambiguous STAGING_DATABASE_URL "
+            "(expected Supabase direct db.<ref>.supabase.co or pooler <role>.<ref>@aws-N-<region>.pooler.supabase.com "
+            "with valid username); aborting migration."
+        )
+    if db_ref in prod_refs:
+        raise RuntimeError(f"Target database URL references production project '{db_ref}'; aborting migration.")
+    if url_ref != db_ref:
+        raise RuntimeError(
+            f"STAGING_SUPABASE_URL project ref '{url_ref}' does not match "
+            f"STAGING_DATABASE_URL project ref '{db_ref}'; aborting migration."
+        )
+    return {"environment": environment, "project_ref": db_ref}
 
 
 @lru_cache(maxsize=1)
@@ -23,8 +252,7 @@ def get_supabase_admin_client() -> Client | None:
     in_pytest = bool(os.environ.get("PYTEST_CURRENT_TEST") or "pytest" in sys.modules)
     if in_pytest and os.environ.get("VOICELY_ALLOW_SUPABASE_IN_TESTS", "").lower() not in {"1", "true", "yes"}:
         return None
-    url = (os.environ.get("SUPABASE_URL") or "").strip()
-    key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or os.environ.get("SUPABASE_KEY") or "").strip()
+    url, key, _ = resolve_supabase_config()
     if not url or not key:
         return None
     try:

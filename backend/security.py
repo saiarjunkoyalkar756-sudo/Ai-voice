@@ -150,12 +150,15 @@ def sanitize_postgrest_query(term: str) -> str:
 
 _REDIS_CLIENT: Any = None
 _REDIS_URL_CACHED: str = ""
+_REDIS_COOLDOWN_UNTIL: float = 0.0
 
 
 def _shared_redis():
     """Optional Redis client for shared rate-limit state. Returns None when unconfigured or under tests."""
-    global _REDIS_CLIENT, _REDIS_URL_CACHED
+    global _REDIS_CLIENT, _REDIS_URL_CACHED, _REDIS_COOLDOWN_UNTIL
     if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("ENVIRONMENT", "").strip().lower() == "test":
+        return None
+    if time.monotonic() < _REDIS_COOLDOWN_UNTIL:
         return None
     url = os.environ.get("REDIS_URL", "").strip()
     if not url:
@@ -165,10 +168,20 @@ def _shared_redis():
     try:
         import redis  # type: ignore
 
-        _REDIS_CLIENT = redis.Redis.from_url(url, socket_connect_timeout=1, socket_timeout=1, decode_responses=True)
+        client = redis.Redis.from_url(
+            url,
+            socket_connect_timeout=1,
+            socket_timeout=1,
+            retry_on_timeout=False,
+            decode_responses=True,
+        )
+        client.ping()
+        _REDIS_CLIENT = client
         _REDIS_URL_CACHED = url
         return _REDIS_CLIENT
     except Exception:
+        _REDIS_COOLDOWN_UNTIL = time.monotonic() + 60.0
+        _REDIS_CLIENT = None
         return None
 
 

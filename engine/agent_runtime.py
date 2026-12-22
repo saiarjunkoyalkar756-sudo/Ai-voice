@@ -211,7 +211,7 @@ def get_live_config(phone_number: str | None = None):
         "tts_aggressive_chunking_enabled": True,
         "parallel_turn_injectors_enabled": True,
         "speculative_reply_enabled": True,
-        "tts_voice": "Rasalgethi",
+        "tts_voice": "ramya",
         "tts_language": "te-IN",
         "tts_provider": "cartesia",
         "gemini_tts_model": "gemini-3.1-flash-tts-preview",
@@ -1675,7 +1675,7 @@ class VoiceAgentAssistant(Agent):
         if tts_provider == "cartesia":
             from cartesia_tts import resolve_cartesia_voice, to_cartesia_lang
 
-            voice = resolve_cartesia_voice(self._live_config.get("tts_voice", "nivas"))
+            voice = resolve_cartesia_voice(self._live_config.get("tts_voice", "ramya"))
             lang = to_cartesia_lang(self._live_config.get("tts_language", "te-IN"))
             return tts_provider, lang, voice
         normalize_sarvam_tts_opts(activity.tts)
@@ -3022,7 +3022,7 @@ async def entrypoint(ctx: JobContext):
     elif _requested_tts == "cartesia":
         from cartesia_tts import resolve_cartesia_voice
 
-        tts_voice = resolve_cartesia_voice(live_config.get("tts_voice", "nivas"))
+        tts_voice = resolve_cartesia_voice(live_config.get("tts_voice", "ramya"))
     else:
         tts_voice = normalize_sarvam_voice(live_config.get("tts_voice", lang_cfg["tts_voice"]))
     live_config["tts_voice"] = tts_voice

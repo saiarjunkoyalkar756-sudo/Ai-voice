@@ -242,6 +242,7 @@ _STRICT_CSP = (
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; "
     "font-src 'self' https://fonts.gstatic.com data:; "
     "img-src 'self' data: https://lh3.googleusercontent.com https://cdn.razorpay.com; "
+    "media-src 'self' data: blob:; "
     "frame-src https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com; "
     "connect-src 'self' https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com https://cdn.razorpay.com https://cdn.jsdelivr.net wss: https://*.livekit.cloud;"
 )
