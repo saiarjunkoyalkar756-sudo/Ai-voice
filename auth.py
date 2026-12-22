@@ -240,6 +240,12 @@ def _token_from_request(
     cookie_token = request.cookies.get(cookie_name, "").strip()
     if cookie_token:
         return cookie_token
+    from backend.auth.clerk import get_auth_provider
+
+    if get_auth_provider() in {"dual", "clerk"}:
+        clerk_cookie = request.cookies.get("__session", "").strip()
+        if clerk_cookie:
+            return clerk_cookie
     return None
 
 
@@ -247,15 +253,41 @@ def get_auth_context_from_request(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = None,
 ) -> AuthContext:
+    from backend.auth.clerk import claims_to_auth_context, get_auth_provider, verify_clerk_token
+
+    provider = get_auth_provider()
     token = _token_from_request(request, credentials)
     if token:
-        try:
-            ctx = payload_to_auth_context(decode_token_payload(token))
-            set_request_org(ctx.org_id)
-            return ctx
-        except HTTPException:
-            if not _is_auth_disabled():
-                raise
+        if provider == "clerk":
+            try:
+                ctx = claims_to_auth_context(verify_clerk_token(token))
+                set_request_org(ctx.org_id)
+                return ctx
+            except HTTPException:
+                if not _is_auth_disabled():
+                    raise
+        elif provider == "dual":
+            try:
+                ctx = claims_to_auth_context(verify_clerk_token(token))
+                set_request_org(ctx.org_id)
+                return ctx
+            except HTTPException:
+                # Fall through to legacy HS256 JWT verification during migration.
+                try:
+                    ctx = payload_to_auth_context(decode_token_payload(token))
+                    set_request_org(ctx.org_id)
+                    return ctx
+                except HTTPException:
+                    if not _is_auth_disabled():
+                        raise
+        else:
+            try:
+                ctx = payload_to_auth_context(decode_token_payload(token))
+                set_request_org(ctx.org_id)
+                return ctx
+            except HTTPException:
+                if not _is_auth_disabled():
+                    raise
     if _is_auth_disabled():
         ctx = _dev_auth_context()
         set_request_org(ctx.org_id)

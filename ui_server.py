@@ -238,13 +238,14 @@ async def bind_tenancy_context(request: Request, call_next):
 _LANDING_CSP_PATHS = {"/realestate", "/insurance", "/fintech"}
 _STRICT_CSP = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline' https://accounts.google.com https://checkout.razorpay.com https://cdn.razorpay.com https://cdn.jsdelivr.net; "
+    "script-src 'self' 'unsafe-inline' https://accounts.google.com https://checkout.razorpay.com https://cdn.razorpay.com https://cdn.jsdelivr.net https://*.clerk.accounts.dev https://*.clerk.com; "
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; "
     "font-src 'self' https://fonts.gstatic.com data:; "
-    "img-src 'self' data: https://lh3.googleusercontent.com https://cdn.razorpay.com; "
+    "img-src 'self' data: https://lh3.googleusercontent.com https://cdn.razorpay.com https://img.clerk.com; "
     "media-src 'self' data: blob:; "
-    "frame-src https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com; "
-    "connect-src 'self' https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com https://cdn.razorpay.com https://cdn.jsdelivr.net wss: https://*.livekit.cloud;"
+    "worker-src 'self' blob:; "
+    "frame-src https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com https://*.clerk.accounts.dev https://*.clerk.com; "
+    "connect-src 'self' https://accounts.google.com https://api.razorpay.com https://lumberjack.razorpay.com https://cdn.razorpay.com https://cdn.jsdelivr.net https://*.clerk.accounts.dev https://*.clerk.com wss: https://*.livekit.cloud;"
 )
 _VK_CSP = _STRICT_CSP.replace(
     "img-src 'self' data: https://lh3.googleusercontent.com;",
@@ -734,6 +735,8 @@ app.include_router(docs_router)
 app.include_router(docs_status_router)
 app.include_router(whatsapp_router)
 app.include_router(whatsapp_chat_router)
+from backend.auth.clerk import clerk_router as _clerk_router
+app.include_router(_clerk_router)
 
 # ── Modular Multi-Tenant SaaS Routers (v2 + Platform Admin) ───────────────────
 from backend.auth import router as auth_v2_router

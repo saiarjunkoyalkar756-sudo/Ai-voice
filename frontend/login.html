@@ -1375,5 +1375,9 @@
   });
 })();
   </script>
+  <script type="module">
+    import { initClerkOnLoginPage } from "/static/shared/clerk-auth.js?v=20261222";
+    initClerkOnLoginPage({ legacyBoxSelector: ".va-form-box", redirectUrl: "/crm" });
+  </script>
 </body>
 </html>
