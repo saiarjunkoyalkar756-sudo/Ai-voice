@@ -12,21 +12,21 @@
         "en-in"
       ],
       "default_language": "te",
-      "tts_voice": "6cb25f72-380e-4d76-acc4-75d95df97ee9",
-      "tts_voice_display": "Cartesia custom voice",
+      "tts_voice": "cf061d8b-a752-4865-81a2-57570a6e0565",
+      "tts_voice_display": "Ramya · Natural Telugu",
       "tts_language": "te-IN",
-      "first_line": "Hello andi! Nenu Arjun, VK Realty nundi matladutunnanu. Meeku property search lo ela help cheyyalo cheppandi?",
-      "language_directive": "LANGUAGE: TINGLISH — spoken Telugu matrix + embedded English. See lang_presets_store.TINGLISH_DIRECTIVE for full v2 spec.",
-      "interrupt_ack": "avunu andi or sare andi",
+      "first_line": "హలో అండి! నేను VK Realty నుండి మాట్లాడుతున్నాను. మీకు property search లో ఎలా help చేయాలో చెప్పండి?",
+      "language_directive": "LANGUAGE: TINGLISH — write all Telugu words in native Telugu script (తెలుగు) mixed with short English terms for numbers/brands/property terms so TTS speaks with a genuine Telugu accent. Never write Telugu words in Romanized English letters.",
+      "interrupt_ack": "అవును అండి or సరే అండి",
       "voice_per_lang": {
-        "te": "6cb25f72-380e-4d76-acc4-75d95df97ee9",
-        "en-in": "6cb25f72-380e-4d76-acc4-75d95df97ee9"
+        "te": "cf061d8b-a752-4865-81a2-57570a6e0565",
+        "en-in": "47c38ca4-5f35-497b-b1a3-415245fb35e1"
       },
       "user_idle": {
         "threshold_sec": 30,
         "max_prompts": 1,
-        "prompt_message": "Hello andi, vinipisthundaa?",
-        "last_message": "Parledu andi, time unte malli call cheyyandi. Thank you!",
+        "prompt_message": "హలో అండి, వినిపిస్తుందా?",
+        "last_message": "పర్లేదు అండి, time ఉంటే మళ్ళీ call చేయండి. Thank you!",
         "end_after_max": false
       }
     }

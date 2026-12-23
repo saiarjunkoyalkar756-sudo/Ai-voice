@@ -100,9 +100,10 @@ def build_default_language_voices(
 ) -> dict[str, dict[str, str]]:
     """Build a starter ``language_voices`` map anchored to the agent's primary voice."""
     defaults: dict[str, dict[str, str]] = {
-        "te-IN": {"provider": "cartesia", "voice_id": "ramya"},
-        "hi-IN": {"provider": "cartesia", "voice_id": "priya"},
-        "en-IN": {"provider": "cartesia", "voice_id": "ritu"},
+        "te-IN": {"provider": "cartesia", "voice_id": "cf061d8b-a752-4865-81a2-57570a6e0565"},  # Ramya (native te)
+        "hi-IN": {"provider": "cartesia", "voice_id": "4459a9a5-69d6-4680-b970-e13dc51845b6"},  # Siya (native hi)
+        "ta-IN": {"provider": "cartesia", "voice_id": "19f28c21-ae34-499f-b64a-f7b09cd9b516"},  # Karthik (native ta)
+        "en-IN": {"provider": "cartesia", "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1"},  # Daniel (en)
     }
     full, base = _norm_lang(primary_language)
     key = "te-IN" if base == "te" else "hi-IN" if base == "hi" else "en-IN" if base == "en" else (primary_language.strip() or full)

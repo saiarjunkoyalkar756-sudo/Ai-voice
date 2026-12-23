@@ -36,8 +36,9 @@ def test_resolve_voice_for_language_exact_base_and_fail_explicit():
 def test_build_default_language_voices_anchors_primary():
     lv = build_default_language_voices("te-IN", "fish_audio", "clone_sahithi")
     assert lv["te-IN"] == {"provider": "fish_audio", "voice_id": "clone_sahithi"}
-    assert lv["hi-IN"]["voice_id"] == "priya"
-    assert lv["en-IN"]["voice_id"] == "ritu"
+    assert lv["hi-IN"]["voice_id"] == "4459a9a5-69d6-4680-b970-e13dc51845b6"
+    assert lv["ta-IN"]["voice_id"] == "19f28c21-ae34-499f-b64a-f7b09cd9b516"
+    assert lv["en-IN"]["voice_id"] == "47c38ca4-5f35-497b-b1a3-415245fb35e1"
 
 
 def test_refresh_cookie_is_path_scoped_httponly_and_admin_host_only():

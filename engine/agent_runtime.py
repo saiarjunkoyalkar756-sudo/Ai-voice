@@ -215,7 +215,7 @@ def get_live_config(phone_number: str | None = None):
         "tts_language": "te-IN",
         "tts_provider": "cartesia",
         "gemini_tts_model": "gemini-3.1-flash-tts-preview",
-        "cartesia_tts_model": "sonic-latest",
+        "cartesia_tts_model": "sonic-3",
         "stt_provider": "deepgram",
         "language": "te",
         "stt_language": "unknown",
@@ -523,28 +523,27 @@ def get_ist_time_context() -> str:
 
 # ── Language presets ──────────────────────────────────────────────────────────
 _TELUGISH_PRESET_INSTRUCTION = (
-    "Speak Telugish ONLY — natural spoken Telugu (తెలుగు script) mixed with English. "
+    "Speak natural spoken Telugu ONLY (తెలుగు script for all Telugu words — NEVER Romanized English letters "
+    "like 'start avutundi andi' because that causes an English accent!). "
+    "Keep English letters ONLY for short numbers/brands/terms (1.2 Crore, 3 BHK, EMI, site visit, Kokapet, VK Realty). "
     "Never use Hindi, Tamil, Marathi, or other languages. "
-    "Use ENGLISH for numbers (1.2 Crore, 3 BHK), place names (Kokapet, Gachibowli), "
-    "property terms (site visit, EMI, parking), dates, and brand names (VK Realty). "
-    "Use Telugu for greetings, connectors (andi, garu), questions, and empathy. "
-    "Example: 'Kokapet lo 3 BHK flat price 1.2 Crores nunchi start avutundi andi. Site visit schedule cheddama?'"
+    "Example: 'నమస్కారం అండి! Kokapet లో 3 BHK flat price 1.2 Crores నుండి start అవుతుంది. Site visit schedule చేద్దామా?'"
 )
 
 LANGUAGE_PRESETS = {
     "tinglish": {
         "label": "Telugu + English (Telugish)",
         "tts_language": "te-IN",
-        "tts_voice": "nivas",
+        "tts_voice": "ramya",
         "instruction": _TELUGISH_PRESET_INSTRUCTION,
     },
     "hme": {
         "label": "Hindi + English + Marathi",
         "tts_language": "hi-IN",
-        "tts_voice": "nivi-hindi",
+        "tts_voice": "siya",
         "instruction": (
             "You are Arjun from VK Realty. Speak natural Hinglish, Marathi+English, or Indian English — "
-            "match the caller. Mix Hindi/Marathi connectors with English for numbers, BHK, Crore, "
+            "match the caller. Mix Hindi/Marathi connectors (Devanagari script) with English for numbers, BHK, Crore, "
             "site visit, EMI, place names, and property jargon. Never pure formal Hindi/Marathi. "
             "Never Telugu or other languages."
         ),
@@ -552,7 +551,7 @@ LANGUAGE_PRESETS = {
     "english": {
         "label": "English (India)",
         "tts_language": "en-IN",
-        "tts_voice": "nivas",
+        "tts_voice": "daniel",
         "instruction": (
             "Reply in clear Indian English only. Use English for all numbers and property terms. "
             "Never use Hindi or other Indian languages."
@@ -562,22 +561,22 @@ LANGUAGE_PRESETS = {
     "telugu": {
         "label": "Telugu + English (Telugish)",
         "tts_language": "te-IN",
-        "tts_voice": "nivas",
+        "tts_voice": "ramya",
         "instruction": _TELUGISH_PRESET_INSTRUCTION,
     },
     "multilingual": {
         "label": "Telugu + English (Auto)",
         "tts_language": "te-IN",
-        "tts_voice": "nivas",
+        "tts_voice": "ramya",
         "instruction": _TELUGISH_PRESET_INSTRUCTION,
     },
     "hi_en_mr": {
         "label": "Hindi + English + Marathi",
         "tts_language": "hi-IN",
-        "tts_voice": "nivi-hindi",
+        "tts_voice": "siya",
         "instruction": (
             "You are Arjun from VK Realty. Speak natural Hinglish, Marathi+English, or Indian English — "
-            "match the caller. Mix Hindi/Marathi connectors with English for numbers, BHK, Crore, "
+            "match the caller. Mix Hindi/Marathi connectors (Devanagari script) with English for numbers, BHK, Crore, "
             "site visit, EMI, place names, and property jargon. Never pure formal Hindi/Marathi. "
             "Never Telugu or other languages."
         ),

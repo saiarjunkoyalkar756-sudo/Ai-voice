@@ -92,6 +92,10 @@ class SarvamTTSProvider(BaseTTSProvider):
                 if audios:
                     record_usage(self.name, "tts", len(text), latency_ms=int((time.monotonic() - t0) * 1000))
                     return base64.b64decode(audios[0])
+            elif r.status_code in (401, 402, 403):
+                raise RuntimeError(f"Sarvam TTS failed ({r.status_code}): insufficient credits or invalid credentials")
+        except RuntimeError:
+            raise
         except Exception:
             pass
         return b""
