@@ -18,6 +18,9 @@ API_SETTINGS_TOKEN_MINUTES = 60
 
 AUTH_COOKIE_NAME = "voicely_auth"
 AUTH_ADMIN_COOKIE_NAME = "voicely_admin_auth"
+AUTH_REFRESH_COOKIE_NAME = "voicely_refresh"
+AUTH_ADMIN_REFRESH_COOKIE_NAME = "voicely_admin_refresh"
+REFRESH_COOKIE_MAX_AGE = 30 * 24 * 3600
 
 
 def is_admin_host(request: Request | None) -> bool:
@@ -124,6 +127,48 @@ def clear_auth_cookie(
     domain = auth_cookie_domain(request, is_admin_scope=False)
     if domain:
         response.delete_cookie(key=AUTH_COOKIE_NAME, path="/", domain=domain)
+
+
+def set_refresh_cookie(
+    response: Any,
+    token: str,
+    request: Request | None = None,
+    *,
+    is_admin_scope: bool | None = None,
+) -> None:
+    """Attach an HttpOnly refresh cookie scoped strictly to path='/api' (never sent on page loads)."""
+    admin_mode = is_admin_host(request) if is_admin_scope is None else bool(is_admin_scope)
+    cookie_name = AUTH_ADMIN_REFRESH_COOKIE_NAME if admin_mode else AUTH_REFRESH_COOKIE_NAME
+    kwargs: dict[str, Any] = {
+        "key": cookie_name,
+        "value": token,
+        "httponly": True,
+        "secure": _is_secure_cookie(request),
+        "samesite": "lax",
+        "max_age": REFRESH_COOKIE_MAX_AGE,
+        "path": "/api",
+    }
+    domain = auth_cookie_domain(request, is_admin_scope=admin_mode)
+    if domain:
+        kwargs["domain"] = domain
+    response.set_cookie(**kwargs)
+
+
+def clear_refresh_cookie(
+    response: Any,
+    request: Request | None = None,
+    *,
+    is_admin_scope: bool | None = None,
+) -> None:
+    """Delete the path='/api'-scoped refresh cookie for the active scope."""
+    admin_mode = is_admin_host(request) if is_admin_scope is None else bool(is_admin_scope)
+    if admin_mode:
+        response.delete_cookie(key=AUTH_ADMIN_REFRESH_COOKIE_NAME, path="/api")
+        return
+    response.delete_cookie(key=AUTH_REFRESH_COOKIE_NAME, path="/api")
+    domain = auth_cookie_domain(request, is_admin_scope=False)
+    if domain:
+        response.delete_cookie(key=AUTH_REFRESH_COOKIE_NAME, path="/api", domain=domain)
 
 
 def is_auth_enabled() -> bool:

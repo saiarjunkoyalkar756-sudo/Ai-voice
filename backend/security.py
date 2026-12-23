@@ -253,3 +253,17 @@ class AuthRateLimiter:
 
 
 auth_rate_limiter = AuthRateLimiter()
+
+
+_PUBLIC_AGENT_ALLOWED_FIELDS = ("id", "name", "purpose", "languages", "welcome_message", "is_active")
+
+
+def sanitize_public_agent_config(agent: dict[str, Any] | None) -> dict[str, Any]:
+    """Return a strictly allowlisted public view of an agent for embed/widget surfaces.
+
+    Never exposes ``system_prompt``, ``metadata``, ``org_id``, credentials,
+    webhook URLs, or internal scoring/data-collection rules.
+    """
+    if not isinstance(agent, dict):
+        return {}
+    return {k: agent[k] for k in _PUBLIC_AGENT_ALLOWED_FIELDS if k in agent}
